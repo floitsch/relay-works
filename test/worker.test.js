@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { campaign } from '../campaign.js';
-import { cellIndex, emptyBoard } from '../engine.js';
+import { cellIndex, emptyBoard, portAt, wallAt } from '../engine.js';
 import { dailyFor } from '../levels.js';
 import worker, { cleanName, guestName, resolvePuzzle, validPlayerId } from '../worker/index.js';
 
@@ -66,31 +66,27 @@ function solveRobotoast(extraLoop = false) {
   return board;
 }
 
-function solveDaily(date, extraDetour = false) {
-  const level = dailyFor(date);
-  const tiles = { '>': ['belt', 0], v: ['belt', 1], '<': ['belt', 2], '^': ['belt', 3],
-    '?': ['reader', 0], B: ['writeB', 0], R: ['writeR', 0] };
-  const board = emptyBoard(level);
-  const north = level.solve('BB') === null ? 3 : 1;
-  const south = level.solve('RB') === null ? 7 : 5;
-  const northStamp = level.solve(north === 1 ? 'BB' : 'BR');
-  const southStamp = level.solve(south === 5 ? 'RB' : 'RR');
-  const plan = [
-    [1, 4, '>?'], [2, 3, '^'], [2, 5, 'v'], [2, 2, '>>?'], [2, 6, '>>?'],
-    [4, north, '>' + northStamp + '>v'], [4, south, '>' + southStamp + '>^'],
-    [8, 4, '>>'],
-  ];
-  for (const [x, y, glyphs] of plan) {
-    for (const [offset, glyph] of [...glyphs].entries()) {
-      const [kind, direction] = tiles[glyph];
-      board[cellIndex(level, x + offset, y)] = { kind, direction };
-    }
-  }
-  for (let y = north + 1; y < 4; y++) board[cellIndex(level, 8, y)] = { kind: 'belt', direction: 1 };
-  for (let y = south - 1; y > 4; y--) board[cellIndex(level, 8, y)] = { kind: 'belt', direction: 3 };
+function solveDaily(date, tier = 'normal', extraDetour = false) {
+  const level = dailyFor(date, tier, { includeWitness: true });
+  const board = level.witness.slice();
   if (extraDetour) {
-    // Unused extra belt adds 1 part without changing validity.
-    board[cellIndex(level, 0, 0)] = { kind: 'belt', direction: 0 };
+    // Place one harmless extra belt far from the witness circuit (preferring corners without touching active cells).
+    outer: for (let y = 0; y < level.height; y++) {
+      for (let x = 0; x < level.width; x++) {
+        const idx = cellIndex(level, x, y);
+        if (board[idx] || portAt(level, x, y) || wallAt(level, x, y)) continue;
+        // Avoid cells orthogonally adjacent to any witness tile so no reject exit is blocked.
+        const nearWitness = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+          const nx = x + dx;
+          const ny = y + dy;
+          return nx >= 0 && ny >= 0 && nx < level.width && ny < level.height &&
+            Boolean(board[cellIndex(level, nx, ny)]);
+        });
+        if (nearWitness) continue;
+        board[idx] = { kind: 'belt', direction: 0 };
+        break outer;
+      }
+    }
   }
   return { level, board };
 }
@@ -98,6 +94,8 @@ function solveDaily(date, extraDetour = false) {
 test('worker helpers validate puzzle IDs, player IDs, nicknames, and guest names', async () => {
   assert.equal(resolvePuzzle('robotoast')?.id, 'robotoast');
   assert.equal(resolvePuzzle('daily-v1-2026-06-15')?.date, '2026-06-15');
+  assert.equal(resolvePuzzle('daily-v2-normal-2026-06-15')?.tier, 'normal');
+  assert.equal(resolvePuzzle('daily-v2-difficult-2026-06-15')?.tier, 'difficult');
   assert.equal(resolvePuzzle('challenge-v1-standard-00000000')?.difficulty, 'standard');
   assert.equal(resolvePuzzle('nonexistent-puzzle'), null);
   assert.equal(validPlayerId('a'.repeat(32)), true);
@@ -175,8 +173,8 @@ test('daily leaderboard ranks strictly by fewest parts first, then spent time se
   const slowFewerParts = '2'.repeat(32);
   const fastFewerParts = '3'.repeat(32);
 
-  const fewer = solveDaily(date, false);
-  const more = solveDaily(date, true);
+  const fewer = solveDaily(date, 'normal', false);
+  const more = solveDaily(date, 'normal', true);
 
   // Player 1: +1 part, very fast (10s)
   await api(db, '/api/scores', {
@@ -212,4 +210,14 @@ test('daily leaderboard ranks strictly by fewest parts first, then spent time se
   assert.equal(improved.body.improved, true);
   assert.equal(improved.body.scores[2].name, 'Speedy');
   assert.equal(improved.body.scores[2].elapsedMs, 240_000);
+
+  // Difficult daily tier has its own independent leaderboard on the same date!
+  const difficult = solveDaily(date, 'difficult', false);
+  const diffRes = await api(db, '/api/scores', {
+    method: 'POST',
+    body: { puzzleId: difficult.level.id, playerId: fastFewerParts, name: 'Champion', board: difficult.board, elapsedMs: 95_000 },
+  });
+  assert.equal(diffRes.status, 200);
+  assert.equal(diffRes.body.totalPlayers, 1);
+  assert.equal(diffRes.body.puzzleId, `daily-v2-difficult-${date}`);
 });

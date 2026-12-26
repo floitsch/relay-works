@@ -98,6 +98,26 @@ h1 { margin: 2px 0 4px; font-size: clamp(1.55rem, 3.2vw, 2.15rem); line-height: 
 .daily-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 7px; font-size: .78rem; color: var(--muted); }
 .daily-meta strong { color: var(--text); }
 .daily-best { color: var(--accent); font-weight: 620; }
+.daily-tiers {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: #101518;
+  border: 1px solid #2d383c;
+  border-radius: 7px;
+}
+.daily-tiers a {
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: .75rem;
+  font-weight: 620;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.daily-tiers a.solved { color: var(--accent); }
+.daily-tiers a.active { background: #2a3535; color: var(--text); }
+.daily-tiers a.active.solved { background: #2c3826; color: var(--accent); }
+.daily-tiers a:hover { color: var(--accent); }
 .dot { height: 4px; width: 4px; border-radius: 50%; background: var(--muted); }
 .challenge-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .challenge-controls label { color: var(--muted); font-size: .79rem; }
@@ -212,6 +232,19 @@ kbd { font: 650 .67rem/1 var(--mono); padding: 2px 4px; border: 1px solid #4b585
 .cell.has-part { cursor: grab; }
 .cell.inlet, .legend-port.inlet { background: #193136; color: #9ce6ee; border-color: #4b8792; }
 .cell.outlet, .legend-port.outlet { background: #364426; color: var(--accent); border-color: #81975b; }
+.cell.wall, .legend-port.wall {
+  background: repeating-linear-gradient(
+    -45deg,
+    #192024,
+    #192024 4px,
+    #2b353a 4px,
+    #2b353a 8px
+  );
+  border-color: #465359;
+  cursor: not-allowed;
+}
+.cell.wall::after { display: none; }
+.cell.wall:hover { border-color: #5a6970; background: repeating-linear-gradient(-45deg, #192024, #192024 4px, #2b353a 4px, #2b353a 8px); }
 .cell.in-selection { border-color: #6ab5f7; background: #213444; box-shadow: inset 0 0 0 1px #6ab5f77a; }
 .cell.selected { border-color: #87c2fb; box-shadow: inset 0 0 0 1px #87c2fb; }
 .cell.action-rotate { border-color: var(--accent); }

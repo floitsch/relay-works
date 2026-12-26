@@ -17,6 +17,10 @@ export function portAt(level, x, y) {
   return [level.start, level.exit].find(port => port.x === x && port.y === y);
 }
 
+export function wallAt(level, x, y) {
+  return Array.isArray(level.walls) && level.walls.some(wall => wall.x === x && wall.y === y);
+}
+
 export function allowsTile(level, kind) {
   if (!tiles.includes(kind)) return false;
   if (Array.isArray(level.tools)) return level.tools.includes(kind);
@@ -35,7 +39,7 @@ export function readBoard(level, saved) {
     const tile = saved[index];
     const x = index % level.width;
     const y = Math.floor(index / level.width);
-    if (!tile || portAt(level, x, y) || !allowsTile(level, tile.kind) ||
+    if (!tile || portAt(level, x, y) || wallAt(level, x, y) || !allowsTile(level, tile.kind) ||
         !Number.isInteger(tile.direction) || !directions[tile.direction]) return null;
     const part = { kind: tile.kind, direction: tile.direction };
     if (readerSymbols[tile.kind] && tile.mirrored === true) part.mirrored = true;
@@ -55,6 +59,7 @@ export function formatBoard(level, board) {
       const port = portAt(level, x, y);
       if (port === level.start) return 'I' + asciiArrows[port.direction];
       if (port === level.exit) return 'O';
+      if (wallAt(level, x, y)) return '#';
       const tile = board[cellIndex(level, x, y)];
       if (!tile) return '.';
       const code = (tile.mirrored && mirroredReaderCodes[tile.kind]) || tileCodes[tile.kind];
@@ -66,7 +71,7 @@ export function formatBoard(level, board) {
     '   ' + columns.join(''),
     ...rows,
     '',
-    'I = inlet, O = outlet, . = gap, bare arrow = belt',
+    'I = inlet, O = outlet, . = gap, bare arrow = belt' + (level.walls?.length ? ', # = wall' : ''),
     'Q/q = B/R reader (normal/mirrored), S/s = G/Y reader (normal/mirrored)',
     'B/R/G/Y = writer, readers pass unmatched or empty tapes straight',
   ].join('\n');

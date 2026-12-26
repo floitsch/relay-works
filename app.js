@@ -2,7 +2,7 @@
 
 import {
   allowsTile, cellIndex, deltas, directions, emptyBoard, formatBoard, portAt, readBoard, readerDirection,
-  readerSymbols, startRun, verify,
+  readerSymbols, startRun, verify, wallAt,
 } from './engine.js';
 import { campaign } from './campaign.js';
 import { challengeFor } from './challenges.js';
@@ -119,8 +119,12 @@ function button(label, className) {
   return element;
 }
 
-function dailyHref(date) {
-  return '?daily=' + date;
+function dailyHref(date, tier = 'normal') {
+  return tier === 'difficult' ? `?daily=${date}&tier=difficult` : '?daily=' + date;
+}
+
+function isBlocked(x, y) {
+  return Boolean(portAt(level, x, y) || wallAt(level, x, y));
 }
 
 function challengeHref(difficulty, seed = '00000000') {
@@ -154,7 +158,9 @@ function nextPuzzle() {
 function route() {
   const url = new URL(location.href);
   if (url.searchParams.has('daily')) {
-    return dailyFor(url.searchParams.get('daily')) ?? dailyFor(utcDate());
+    const rawDaily = url.searchParams.get('daily');
+    const tier = (url.searchParams.get('tier') === 'difficult' || rawDaily === 'difficult') ? 'difficult' : 'normal';
+    return dailyFor(rawDaily, tier) ?? dailyFor(utcDate(), tier);
   }
   const contract = contracts.find(puzzle => puzzle.id === url.searchParams.get('puzzle'));
   if (contract) return contract;
@@ -234,7 +240,8 @@ function openLevel(puzzle) {
   const isContract = contracts.includes(level);
   document.title = level.title + ' · Relay Works';
   els['mission-context'].textContent = level.date
-    ? 'Daily challenge · ' + dateFormat.format(new Date(level.date + 'T00:00:00Z'))
+    ? `Daily challenge (${level.tier === 'difficult' ? 'Difficult' : 'Normal'}) · ` +
+      dateFormat.format(new Date(level.date + 'T00:00:00Z'))
     : isCampaign ? 'Campaign · Level ' + (campaign.indexOf(level) + 1) + ' of ' + campaign.length
       : isWorkshop ? 'Workshop · Puzzle ' + (workshop.indexOf(level) + 1) + ' of ' + workshop.length
         : isContract ? 'Challenge · Puzzle ' + (contracts.indexOf(level) + 1) + ' of ' + contracts.length
@@ -243,6 +250,8 @@ function openLevel(puzzle) {
   els['mission-description'].textContent = level.description;
   els.dimensions.textContent = level.width + ' × ' + level.height;
   els['daily-meta'].hidden = !level.date;
+  els['wall-legend'].hidden = !(level.walls?.length > 0);
+  renderDailyTiers();
   els['level-nav'].hidden = !(isCampaign || isWorkshop);
   els['challenge-controls'].hidden = !(level.difficulty || isContract);
   els['challenge-puzzle'].value = isContract ? level.id : '';
@@ -341,6 +350,23 @@ function renderGuide(open = false) {
   setGuideOpen(open);
 }
 
+function renderDailyTiers() {
+  if (!level?.date) return;
+  for (const [tier, id, label] of [
+    ['normal', 'daily-normal', 'Normal'],
+    ['difficult', 'daily-difficult', 'Difficult'],
+  ]) {
+    const link = els[id];
+    const solved = Boolean(progress[`daily-v2-${tier}-${level.date}`]?.completedAt);
+    const active = (level.tier ?? 'normal') === tier;
+    link.href = dailyHref(level.date, tier);
+    link.textContent = solved ? '✓ ' + label : label;
+    link.classList.toggle('active', active);
+    link.classList.toggle('solved', solved);
+    link.setAttribute('aria-current', active ? 'page' : 'false');
+  }
+}
+
 function renderLevelNav() {
   const sequence = campaign.includes(level) ? campaign : workshop.includes(level) ? workshop : null;
   if (!sequence) return;
@@ -420,6 +446,7 @@ function renderCell(index) {
   const x = index % level.width;
   const y = Math.floor(index / level.width);
   const port = portAt(level, x, y);
+  const isWall = wallAt(level, x, y);
   const tile = board[index];
   cell.replaceChildren();
   cell.className = 'cell';
@@ -440,6 +467,9 @@ function renderCell(index) {
     const portName = isInlet ? 'Inlet (entrance)' : 'Outlet (exit)';
     cell.setAttribute('aria-label', portName + ', row ' + (y + 1) + ', column ' + (x + 1));
     cell.append(icon);
+  } else if (isWall) {
+    cell.classList.add('wall');
+    cell.setAttribute('aria-label', 'Wall (blocked), row ' + (y + 1) + ', column ' + (x + 1));
   } else {
     cell.classList.toggle('has-part', Boolean(tile));
     let label = tile ? toolByKind[tile.kind].label + ', ' + directions[tile.direction] : 'Empty';
@@ -597,6 +627,8 @@ function cellSummary(index) {
     summary = port === level.start
       ? `Inlet (one-way hatch, launches ${directions[level.start.direction]})`
       : 'Outlet (accepts robot)';
+  } else if (wallAt(level, x, y)) {
+    summary = 'Wall (blocked — rejects robot)';
   } else if (!tile) {
     summary = 'Empty (rejects robot)';
   } else if (readerSymbols[tile.kind]) {
@@ -753,9 +785,11 @@ function renderRun(move = null, animate = false, skipped = false) {
   }
   if (state.status === 'reject') {
     const hitInlet = state.x === level.start.x && state.y === level.start.y;
+    const hitWall = inside && wallAt(level, state.x, state.y);
     detail += (detail ? ' ' : '') + (hitInlet
       ? 'The robot ran back into the inlet (the inlet is a one-way entrance, not a belt).'
-      : inside ? 'The robot hit an empty cell (rejected).' : 'The robot left the board (rejected).');
+      : hitWall ? 'The robot hit a wall (rejected).'
+        : inside ? 'The robot hit an empty cell (rejected).' : 'The robot left the board (rejected).');
   } else if (state.status !== 'running') {
     detail += (detail ? ' ' : '') + describeOutcome(state) + '.';
   }
@@ -859,6 +893,7 @@ function describeFailureReason(actual, sampleInput) {
   if (actual.status === 'reject') {
     if (actual.x === level.start.x && actual.y === level.start.y) return 'ran back into inlet';
     const inside = actual.x >= 0 && actual.y >= 0 && actual.x < level.width && actual.y < level.height;
+    if (inside && wallAt(level, actual.x, actual.y)) return 'hit a wall';
     return inside ? 'hit empty cell' : 'left the board';
   }
   if (actual.status === 'accept') {
@@ -894,6 +929,7 @@ function runTests() {
     els.share.textContent = 'Share result';
     els.next.hidden = !nextPuzzle();
     renderLevelNav();
+    renderDailyTiers();
     renderTimer();
     submitScore(level, board.slice(), elapsed);
   } else {
@@ -978,7 +1014,7 @@ function saveBoard() {
 function applyPart(index, part, group = null) {
   const x = index % level.width;
   const y = Math.floor(index / level.width);
-  if (portAt(level, x, y)) return;
+  if (isBlocked(x, y)) return;
   if (part && !allowsTile(level, part.kind)) return;
   const current = board[index];
   if (current?.kind === part?.kind && current?.direction === part?.direction &&
@@ -994,7 +1030,7 @@ function movePart(fromIndex, toIndex, moving = board[fromIndex]) {
   if (fromIndex === toIndex || !board[fromIndex] || !moving) return;
   const tx = toIndex % level.width;
   const ty = Math.floor(toIndex / level.width);
-  if (portAt(level, tx, ty)) return;
+  if (isBlocked(tx, ty)) return;
   const existing = board[toIndex];
   if (existing?.kind === moving.kind && existing?.direction === moving.direction &&
       Boolean(existing?.mirrored) === Boolean(moving.mirrored)) {
@@ -1194,7 +1230,7 @@ function stampBlueprintAt(originX, originY, bp) {
     const tx = originX + dx;
     const ty = originY + dy;
     if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) continue;
-    if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) continue;
+    if (isBlocked(tx, ty) || !allowsTile(level, tile.kind)) continue;
     placements.push([cellIndex(level, tx, ty), cloneTile(tile)]);
   }
   if (placements.length === 0) return;
@@ -1251,7 +1287,7 @@ function transformSelectionInPlace(mode) {
     const tx = originX + dx;
     const ty = originY + dy;
     if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) continue;
-    if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) continue;
+    if (isBlocked(tx, ty) || !allowsTile(level, tile.kind)) continue;
     const tIdx = cellIndex(level, tx, ty);
     board[tIdx] = cloneTile(tile);
     renderCell(tIdx);
@@ -1309,7 +1345,7 @@ function canPlaceBlueprint(originX, originY, bp) {
     const tx = originX + dx;
     const ty = originY + dy;
     if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) return false;
-    if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) return false;
+    if (isBlocked(tx, ty) || !allowsTile(level, tile.kind)) return false;
   }
   return bp.items.length > 0;
 }
@@ -1322,7 +1358,7 @@ function renderBlueprintPreview(originX, originY, bp, sourceSet = null) {
     const tIdx = cellIndex(level, tx, ty);
     const cell = buttons[tIdx];
     if (!cell) continue;
-    if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) {
+    if (isBlocked(tx, ty) || !allowsTile(level, tile.kind)) {
       cell.classList.add('stamp-blocked');
       previewCells.push({ index: tIdx, className: 'stamp-blocked' });
     } else {
@@ -1354,7 +1390,7 @@ function updatePreview() {
   }
   const x = hoveredCell % level.width;
   const y = Math.floor(hoveredCell / level.width);
-  if (portAt(level, x, y)) return;
+  if (isBlocked(x, y)) return;
   const existing = board[hoveredCell];
   if (tool === 'erase') {
     if (existing) {
@@ -1439,7 +1475,7 @@ function updateCursorBadge() {
       Math.floor(hoveredCell / level.width) - blockDrag.anchorDy,
       blockDrag.bp,
     );
-    text = blocked ? '× Blocked (port/edge)' : `✥ Move (${blockDrag.bp.items.length}) · R↻ F⇄`;
+    text = blocked ? '× Blocked (wall/port/edge)' : `✥ Move (${blockDrag.bp.items.length}) · R↻ F⇄`;
     tone = blocked ? 'is-erase' : 'is-select';
   } else if (marquee?.active) {
     const w = Math.abs(marquee.curX - marquee.anchorX) + 1;
@@ -1449,11 +1485,14 @@ function updateCursorBadge() {
   } else if (hoveredCell !== null) {
     const x = hoveredCell % level.width;
     const y = Math.floor(hoveredCell / level.width);
-    const port = portAt(level, x, y);
+    const blockedCell = isBlocked(x, y);
     if (stampActive && clipboard) {
       text = `⧉ Stamp (${clipboard.items.length}) · R↻ F⇄`;
       tone = 'is-stamp';
-    } else if (!port) {
+    } else if (wallAt(level, x, y)) {
+      text = '× Blocked (wall)';
+      tone = 'is-erase';
+    } else if (!blockedCell) {
       const existing = board[hoveredCell];
       if (tool === 'erase') {
         text = existing ? '× Erase' : '× Eraser';
@@ -1758,13 +1797,14 @@ function advanceBeltStroke(nx, ny) {
   const ly = Math.floor(drawing.lastIndex / level.width);
   const stepDir = deltas.findIndex(([dx, dy]) => dx === nx - lx && dy === ny - ly);
   const nextPort = portAt(level, nx, ny);
+  const nextWall = wallAt(level, nx, ny);
 
   if (tool === 'belt' && stepDir >= 0) {
     if (drawing.beltCells.has(drawing.lastIndex) && board[drawing.lastIndex]?.kind === 'belt' &&
-        (!nextPort || nextPort === level.exit)) {
+        !nextWall && (!nextPort || nextPort === level.exit)) {
       applyPart(drawing.lastIndex, { kind: 'belt', direction: stepDir }, drawing);
     }
-    if (!nextPort) {
+    if (!nextPort && !nextWall) {
       direction = stepDir;
       renderTools();
       if (drawing.overwrite || !board[nextIndex] || board[nextIndex].kind === 'belt') {
@@ -1776,7 +1816,7 @@ function advanceBeltStroke(nx, ny) {
     return;
   }
 
-  if (!nextPort) {
+  if (!nextPort && !nextWall) {
     if (tool === 'erase' || !board[nextIndex] || board[nextIndex].kind === tool) {
       paint(nextIndex, drawing);
       if (tool === 'belt' && board[nextIndex]?.kind === 'belt') drawing.beltCells.add(nextIndex);
@@ -1864,7 +1904,7 @@ boardElement.addEventListener('pointerdown', event => {
     const wasAlreadySelected = !selection && index === focused && Boolean(board[index]);
     clearSelection();
     setFocus(index);
-    if (board[index] && !portAt(level, x, y)) {
+    if (board[index] && !isBlocked(x, y)) {
       tileDrag = {
         id: event.pointerId,
         startIndex: index,
@@ -1884,7 +1924,7 @@ boardElement.addEventListener('pointerdown', event => {
 
   clearSelection();
   setFocus(index);
-  if (portAt(level, x, y)) return;
+  if (isBlocked(x, y)) return;
 
   const existing = board[index];
   const forceOverwrite = Boolean(event.ctrlKey || event.metaKey);
@@ -2047,7 +2087,7 @@ window.addEventListener('pointermove', event => {
     if (paletteDrag.active) {
       showGhost(paletteDrag.kind, paletteDrag.direction, paletteDrag.mirrored, event.clientX, event.clientY);
       const idx = cellAtPoint(event.clientX, event.clientY);
-      const valid = idx !== null && !portAt(level, idx % level.width, Math.floor(idx / level.width));
+      const valid = idx !== null && !isBlocked(idx % level.width, Math.floor(idx / level.width));
       setDropTarget(valid ? idx : null, valid && Boolean(board[idx]) && paletteDrag.kind !== 'erase');
       updateCursorBadge();
     }
@@ -2066,7 +2106,7 @@ window.addEventListener('pointermove', event => {
     if (tileDrag.active) {
       showGhost(tileDrag.tile.kind, tileDrag.tile.direction, tileDrag.tile.mirrored, event.clientX, event.clientY);
       const idx = cellAtPoint(event.clientX, event.clientY);
-      const valid = idx !== null && !portAt(level, idx % level.width, Math.floor(idx / level.width));
+      const valid = idx !== null && !isBlocked(idx % level.width, Math.floor(idx / level.width));
       setDropTarget(valid ? idx : null);
       updateCursorBadge();
     }
@@ -2479,7 +2519,7 @@ els['copy-board'].addEventListener('click', async () => {
 
 function shareUrlFor(puzzle) {
   const href = puzzle.date
-    ? dailyHref(puzzle.date)
+    ? dailyHref(puzzle.date, puzzle.tier)
     : puzzle.difficulty
       ? challengeHref(puzzle.difficulty, puzzle.seed)
       : puzzleHref(puzzle);
@@ -2491,12 +2531,13 @@ function buildShareScorecard() {
   const url = shareUrlFor(puzzle);
   const record = progress[puzzle.id] ?? {};
   const solved = Boolean(verification?.passed || record.completedAt);
+  const tierLabel = puzzle.tier === 'difficult' ? 'Difficult' : 'Normal';
   if (!solved) {
     if (puzzle.date) {
       return {
-        title: `Relay Works Daily · ${puzzle.date}`,
+        title: `Relay Works Daily (${tierLabel}) · ${puzzle.date}`,
         text: [
-          `🤖 Relay Works Daily · ${puzzle.date}`,
+          `🤖 Relay Works Daily (${tierLabel}) · ${puzzle.date}`,
           'Can you solve today’s circuit? Ranked by fewest parts, then time.',
           '',
           url,
@@ -2510,7 +2551,7 @@ function buildShareScorecard() {
   }
 
   const header = puzzle.date
-    ? `🤖 Relay Works Daily · ${puzzle.date}`
+    ? `🤖 Relay Works Daily (${tierLabel}) · ${puzzle.date}`
     : campaign.includes(puzzle)
       ? `🤖 Relay Works · Level ${puzzle.number} ${puzzle.title}`
       : `🤖 Relay Works · ${puzzle.title}`;
@@ -2592,7 +2633,9 @@ els['share-result'].addEventListener('click', () => shareScorecard(els['share-re
 els['campaign-tab'].addEventListener('click', event => followLink(event, './'));
 els['workshop-tab'].addEventListener('click', event => followLink(event, workshopHref(workshop[0])));
 els['challenges-tab'].addEventListener('click', event => followLink(event, challengeHref('standard')));
-els['daily-tab'].addEventListener('click', event => followLink(event, dailyHref(utcDate())));
+els['daily-tab'].addEventListener('click', event => followLink(event, dailyHref(utcDate(), 'normal')));
+els['daily-normal'].addEventListener('click', event => followLink(event, dailyHref(level.date ?? utcDate(), 'normal')));
+els['daily-difficult'].addEventListener('click', event => followLink(event, dailyHref(level.date ?? utcDate(), 'difficult')));
 els['challenge-puzzle'].addEventListener('change', () => {
   const puzzle = contracts.find(entry => entry.id === els['challenge-puzzle'].value);
   navigate(puzzle ? contractHref(puzzle) : challengeHref('standard'));

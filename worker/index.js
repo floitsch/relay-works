@@ -4,7 +4,7 @@ import { campaign } from '../campaign.js';
 import { challengeFor } from '../challenges.js';
 import { contracts } from '../contracts.js';
 import { readBoard, verify } from '../engine.js';
-import { dailyFor, workshop } from '../levels.js';
+import { dailyFor, legacyDailyFor, workshop } from '../levels.js';
 
 const MAX_BODY_BYTES = 32_768;
 const MAX_ELAPSED_MS = 7 * 86_400_000;
@@ -47,8 +47,12 @@ export function resolvePuzzle(puzzleId) {
   if (typeof puzzleId !== 'string' || !puzzleId || puzzleId.length > 80) return null;
   const fixed = staticPuzzles.get(puzzleId);
   if (fixed) return fixed;
+  const dailyV2Match = /^daily-v2-(normal|difficult)-(\d{4}-\d{2}-\d{2})$/.exec(puzzleId);
+  if (dailyV2Match) {
+    return dailyFor(dailyV2Match[2], dailyV2Match[1]);
+  }
   if (puzzleId.startsWith('daily-v1-')) {
-    return dailyFor(puzzleId.slice('daily-v1-'.length));
+    return legacyDailyFor(puzzleId.slice('daily-v1-'.length));
   }
   const challengeMatch = /^challenge-v1-(easy|standard|expert)-([0-9a-f]{8})$/.exec(puzzleId);
   if (challengeMatch) {

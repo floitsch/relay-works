@@ -30,6 +30,10 @@
         <h1 id="mission-title"></h1>
         <p id="mission-description"></p>
         <div id="daily-meta" class="daily-meta" hidden>
+          <div class="daily-tiers" role="group" aria-label="Daily difficulty">
+            <a id="daily-normal" href="?daily">Normal</a>
+            <a id="daily-difficult" href="?daily&amp;tier=difficult">Difficult</a>
+          </div>
           <span>Rank <strong>1. Fewest parts · 2. Time</strong></span>
           <span class="dot" aria-hidden="true"></span>
           <span>Elapsed <strong id="elapsed">0:00</strong></span>
@@ -86,6 +90,7 @@
           <span data-tip="Inlet (entrance) — Each test spawns a robot here carrying an input tape. One-way hatch: running back into the inlet rejects the robot."><i class="legend-port inlet" aria-hidden="true"><span class="inlet-hatch"></span></i> Inlet (entrance)</span>
           <span data-tip="Outlet (exit) — Reaching this cell accepts the robot (and checks its delivered tape in OUTPUT puzzles)."><i class="legend-port outlet" aria-hidden="true">✓</i> Outlet (exit)</span>
           <span data-tip="Robot — Carries a color tape through your circuit, moving one tile per step along the arrows."><i class="legend-robot" aria-hidden="true"><span class="robot-face"></span></i> Robot</span>
+          <span id="wall-legend" data-tip="Wall (blocked) — Permanent obstacle cell. Robots stepping into a wall are rejected." hidden><i class="legend-port wall" aria-hidden="true"></i> Wall</span>
           <span id="part-count" data-tip="Total parts placed on the circuit board"></span>
         </div>
         <div class="selection-actions">

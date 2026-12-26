@@ -1,5 +1,9 @@
 // Copyright (C) 2026 Florian Loitsch.
 
+import { dailyTiers, generateDailyPuzzle } from './daily_generator.js';
+
+export { dailyTiers };
+
 const dayMilliseconds = 86_400_000;
 const epoch = Date.UTC(2026, 0, 1);
 const pairs = ['BB', 'BR', 'RB', 'RR'];
@@ -61,11 +65,17 @@ export function utcDate(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
 
-export function dailyFor(date) {
+function validDailyDate(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const midnight = new Date(date + 'T00:00:00Z');
   const day = (midnight.getTime() - epoch) / dayMilliseconds;
   if (!Number.isInteger(day) || day < 0 || utcDate(midnight) !== date) return null;
+  return day;
+}
+
+export function legacyDailyFor(date) {
+  const day = validDailyDate(date);
+  if (day === null) return null;
 
   // Walk all 48 contracts before repeating. The date stays part of the save key.
   const variant = (day * 17) % 48;
@@ -94,4 +104,21 @@ export function dailyFor(date) {
       return null;
     },
   };
+}
+
+const dailyCache = new Map();
+
+export function dailyFor(date, tier = 'normal', options = {}) {
+  if (validDailyDate(date) === null) return null;
+  if (!options.includeWitness) {
+    const key = tier + ':' + date;
+    if (dailyCache.has(key)) return dailyCache.get(key);
+    const puzzle = generateDailyPuzzle(date, tier, options);
+    if (puzzle) {
+      if (dailyCache.size >= 64) dailyCache.delete(dailyCache.keys().next().value);
+      dailyCache.set(key, puzzle);
+    }
+    return puzzle;
+  }
+  return generateDailyPuzzle(date, tier, options);
 }

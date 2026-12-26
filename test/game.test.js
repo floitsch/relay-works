@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellIndex, emptyBoard, formatBoard, readBoard, startRun, verify } from '../engine.js';
-import { dailyFor, utcDate, workshop } from '../levels.js';
+import { cellIndex, emptyBoard, formatBoard, readBoard, startRun, verify, wallAt } from '../engine.js';
+import { dailyFor, legacyDailyFor, utcDate, workshop } from '../levels.js';
 
 function build(level, plan) {
   const tiles = { '>': ['belt', 0], v: ['belt', 1], '<': ['belt', 2], '^': ['belt', 3],
@@ -32,11 +32,11 @@ test('each workshop puzzle has a working circuit', () => {
   }
 });
 
-test('the first 48 daily dates each have a distinct, solvable contract', () => {
+test('legacy daily-v1 contracts remain solvable for leaderboard backwards compatibility', () => {
   const contracts = new Set();
   for (let day = 0; day < 48; day++) {
     const date = utcDate(new Date(Date.UTC(2026, 0, 1 + day)));
-    const level = dailyFor(date);
+    const level = legacyDailyFor(date);
     const north = level.solve('BB') === null ? 3 : 1;
     const south = level.solve('RB') === null ? 7 : 5;
     const northStamp = level.solve(north === 1 ? 'BB' : 'BR');
@@ -49,15 +49,15 @@ test('the first 48 daily dates each have a distinct, solvable contract', () => {
     for (let y = north + 1; y < 4; y++) board[cellIndex(level, 8, y)] = { kind: 'belt', direction: 1 };
     for (let y = south - 1; y > 4; y--) board[cellIndex(level, 8, y)] = { kind: 'belt', direction: 3 };
     assert.equal(verify(level, board).passed, true, date);
-    assert.equal(dailyFor(date).description, level.description);
+    assert.equal(legacyDailyFor(date).description, level.description);
     contracts.add(level.description);
   }
   assert.equal(contracts.size, 48);
   assert.equal(dailyFor('2026-02-31'), null);
   assert.equal(dailyFor('2025-12-31'), null);
   assert.equal(
-    dailyFor(utcDate(new Date(Date.UTC(2026, 0, 49)))).description,
-    dailyFor('2026-01-01').description,
+    legacyDailyFor(utcDate(new Date(Date.UTC(2026, 0, 49)))).description,
+    legacyDailyFor('2026-01-01').description,
   );
 });
 
@@ -98,11 +98,15 @@ test('reader playback reports the same branch and tape as the simulator', () => 
   }
 });
 
-test('board text preserves gaps, fixed ports and part directions', () => {
-  const level = workshop[0];
+test('board text preserves gaps, fixed ports, walls and part directions', () => {
+  const level = { ...workshop[0], walls: [{ x: 0, y: 3 }] };
   const board = build(level, [[2, 3, 'vBR>^']]);
   board[cellIndex(level, 5, 3)] = { kind: 'reader', direction: 2 };
-  const rows = formatBoard(level, board).split('\n');
+  board[cellIndex(level, 0, 3)] = { kind: 'belt', direction: 0 };
+  const clean = readBoard(level, board);
+  assert.equal(wallAt(level, 0, 3), true);
+  assert.equal(clean[cellIndex(level, 0, 3)], null, 'readBoard strips tiles on wall cells');
+  const rows = formatBoard(level, clean).split('\n');
   assert.equal(rows[0], '     1  2  3  4  5  6  7  8  9');
-  assert.equal(rows[4], ' 4   . I>  v B> R> Q<  ^  O  .');
+  assert.equal(rows[4], ' 4   # I>  v B> R> Q<  ^  O  .');
 });
