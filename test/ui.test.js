@@ -464,7 +464,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.match(doc.getElementById('leaderboard-list').textContent, /Ada/);
 
-  // Solving reveals Share result button and copies a spoiler-free emoji silhouette scorecard!
+  // Solving reveals Share result button and copies a compact spoiler-free scorecard (no board layout)!
   assert.equal(doc.getElementById('share-result').hidden, false, 'Share result shown after solving');
   doc.getElementById('share-result').click();
   await new Promise(resolve => setTimeout(resolve, 10));
@@ -472,8 +472,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.match(campaignShare, /Relay Works · Level 1 Robotoast!/);
   assert.match(campaignShare, /🧩 4 parts/);
   assert.match(campaignShare, /🏆 #1/);
-  assert.ok(campaignShare.includes('🟦') && campaignShare.includes('🟩') && campaignShare.includes('⬜'),
-    'Scorecard includes spoiler-free board silhouette');
+  assert.ok(!/[🟦🟩⬜⬛]/u.test(campaignShare), 'Scorecard omits board silhouette so layout is not spoiled');
   assert.match(campaignShare, /https:\/\/relay-works\.floitsch\.workers\.dev\//);
 
   // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, instant speed, and inlet collision message!
