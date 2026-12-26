@@ -1,0 +1,856 @@
+// Copyright (C) 2026 Florian Loitsch.
+
+import {
+  allowsTile, cellIndex, deltas, directions, emptyBoard, formatBoard, portAt, readBoard, readerDirection,
+  readerSymbols, startRun, verify,
+} from './engine.js';
+import { campaign } from './campaign.js';
+import { challengeFor } from './challenges.js';
+import { contracts } from './contracts.js';
+import { dailyFor, utcDate, workshop } from './levels.js';
+
+const els = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+const boardElement = els.board;
+const robot = document.createElement('div');
+robot.className = 'robot-marker';
+robot.setAttribute('aria-hidden', 'true');
+const arrows = ['→', '↓', '←', '↑'];
+const tools = [
+  { kind: 'belt', label: 'Belt', detail: 'Move forward', mark: '➜' },
+  { kind: 'reader', label: 'B/R reader', detail: 'Read blue or red and route', mark: '↥' },
+  { kind: 'writeB', label: 'Blue writer', detail: 'Append B (blue)', mark: 'B' },
+  { kind: 'writeR', label: 'Red writer', detail: 'Append R (red)', mark: 'R' },
+  { kind: 'readerGY', label: 'G/Y reader', detail: 'Read green or yellow and route', mark: '↥' },
+  { kind: 'writeG', label: 'Green writer', detail: 'Append G (green)', mark: 'G' },
+  { kind: 'writeY', label: 'Yellow writer', detail: 'Append Y (yellow)', mark: 'Y' },
+  { kind: 'erase', label: 'Eraser', detail: 'Remove a part', mark: '×' },
+  { kind: 'select', label: 'Select', detail: 'Choose a tile', mark: '□' },
+];
+const toolByKind = Object.fromEntries(tools.map(tool => [tool.kind, tool]));
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+
+let progress = loadProgress();
+let level;
+let board;
+let history;
+let tool = 'belt';
+let direction = 0;
+let mirrored = false;
+let buttons = [];
+let focused = 0;
+let previousRobot = null;
+let drawing = null;
+let input;
+let run;
+let playback = null;
+let verification = null;
+let failure = null;
+let copyRequest = 0;
+
+function loadProgress() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('relay-works-v2'));
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+  } catch {
+    // The circuit is still playable if storage is unavailable.
+  }
+  return {};
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem('relay-works-v2', JSON.stringify(progress));
+  } catch {
+    // Keep progress in memory for the current page.
+  }
+}
+
+function availableTools() {
+  return tools.filter(definition =>
+    definition.kind === 'erase' || definition.kind === 'select' || allowsTile(level, definition.kind));
+}
+
+function button(label, className) {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = className;
+  element.textContent = label;
+  return element;
+}
+
+function dailyHref(date) {
+  return '?daily=' + date;
+}
+
+function challengeHref(difficulty, seed = '00000000') {
+  return '?challenge=' + difficulty + '&seed=' + seed;
+}
+
+function contractHref(puzzle) {
+  return '?puzzle=' + puzzle.id;
+}
+
+function campaignHref(puzzle) {
+  return puzzle === campaign[0] ? './' : '?level=' + puzzle.id;
+}
+
+function workshopHref(puzzle) {
+  return '?workshop=' + puzzle.id;
+}
+
+function puzzleHref(puzzle) {
+  if (campaign.includes(puzzle)) return campaignHref(puzzle);
+  if (workshop.includes(puzzle)) return workshopHref(puzzle);
+  return contractHref(puzzle);
+}
+
+function nextPuzzle() {
+  const sequence = campaign.includes(level) ? campaign : workshop.includes(level) ? workshop : contracts;
+  const index = sequence.indexOf(level);
+  return index < 0 ? null : sequence[index + 1];
+}
+
+function route() {
+  const url = new URL(location.href);
+  if (url.searchParams.has('daily')) {
+    return dailyFor(url.searchParams.get('daily')) ?? dailyFor(utcDate());
+  }
+  const contract = contracts.find(puzzle => puzzle.id === url.searchParams.get('puzzle'));
+  if (contract) return contract;
+  if (url.searchParams.has('challenge')) {
+    const difficulty = url.searchParams.get('challenge');
+    return challengeFor(difficulty, url.searchParams.get('seed')) ??
+      challengeFor(difficulty, '00000000') ?? challengeFor('standard', '00000000');
+  }
+  if (url.searchParams.has('workshop')) {
+    return workshop.find(puzzle => puzzle.id === url.searchParams.get('workshop')) ?? workshop[0];
+  }
+  const param = url.searchParams.get('level');
+  if (param) {
+    return campaign.find(puzzle => puzzle.id === param || String(puzzle.number) === param) ??
+      workshop.find(puzzle => puzzle.id === param) ?? campaign[0];
+  }
+  return campaign[0];
+}
+
+function navigate(href) {
+  window.history.pushState(null, '', href);
+  openLevel(route());
+}
+
+async function copyPuzzleLink(targetButton, href) {
+  const puzzle = level;
+  const url = new URL(href, location.href).href;
+  try {
+    await navigator.clipboard.writeText(url);
+    if (puzzle === level) targetButton.textContent = 'Link copied';
+  } catch {
+    if (puzzle === level) setResult(url);
+  }
+}
+
+function followLink(event, href) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(href);
+}
+
+function openLevel(puzzle) {
+  stopPlayback();
+  copyRequest++;
+  level = puzzle;
+  progress[level.id] ??= {};
+  if (level.date && !Number.isFinite(progress[level.id].startedAt)) {
+    progress[level.id].startedAt = Date.now();
+    saveProgress();
+  }
+
+  drawing = null;
+  board = readBoard(level, progress[level.id].board);
+  history = [];
+  tool = 'belt';
+  direction = level.start.direction;
+  mirrored = false;
+  input = level.samples[0];
+  const [dx, dy] = deltas[level.start.direction];
+  const focusX = Math.min(level.width - 1, Math.max(0, level.start.x + dx));
+  const focusY = Math.min(level.height - 1, Math.max(0, level.start.y + dy));
+  focused = cellIndex(level, focusX, focusY);
+  previousRobot = null;
+  const isCampaign = campaign.includes(level);
+  const isWorkshop = workshop.includes(level);
+  const isContract = contracts.includes(level);
+  document.title = level.title + ' · Relay Works';
+  els['mission-context'].textContent = level.date
+    ? 'Daily challenge · ' + dateFormat.format(new Date(level.date + 'T00:00:00Z'))
+    : isCampaign ? 'Campaign · Level ' + (campaign.indexOf(level) + 1) + ' of ' + campaign.length
+      : isWorkshop ? 'Workshop · Puzzle ' + (workshop.indexOf(level) + 1) + ' of ' + workshop.length
+        : isContract ? 'Challenge · Puzzle ' + (contracts.indexOf(level) + 1) + ' of ' + contracts.length
+          : 'Challenge · ' + level.difficulty;
+  els['mission-title'].textContent = level.title;
+  els['mission-description'].textContent = level.description;
+  els.dimensions.textContent = level.width + ' × ' + level.height;
+  els['daily-meta'].hidden = !level.date;
+  els['level-nav'].hidden = !(isCampaign || isWorkshop);
+  els['challenge-controls'].hidden = !(level.difficulty || isContract);
+  els['challenge-puzzle'].value = isContract ? level.id : '';
+  for (const id of ['difficulty-label', 'difficulty', 'new-challenge']) {
+    els[id].hidden = !level.difficulty;
+  }
+  if (level.difficulty) els.difficulty.value = level.difficulty;
+  els['copy-challenge'].textContent = 'Copy puzzle link';
+  els['hint-text'].textContent = level.hint;
+  els['hint-text'].hidden = true;
+  els.hint.setAttribute('aria-expanded', 'false');
+  els['board-export'].hidden = true;
+  els['copy-board'].textContent = 'Copy board';
+  els['copy-status'].textContent = '';
+  els.share.textContent = 'Copy daily link';
+  const activeTab = isCampaign ? 'campaign-tab'
+    : isWorkshop ? 'workshop-tab'
+      : level.date ? 'daily-tab' : 'challenges-tab';
+  for (const id of ['campaign-tab', 'workshop-tab', 'challenges-tab', 'daily-tab']) {
+    els[id].classList.toggle('active', id === activeTab);
+    els[id].setAttribute('aria-current', id === activeTab ? 'page' : 'false');
+  }
+  renderLevelNav();
+  buildBoard();
+  renderTools();
+  resetRun();
+  renderCases();
+  renderTimer();
+}
+
+function renderLevelNav() {
+  const sequence = campaign.includes(level) ? campaign : workshop.includes(level) ? workshop : null;
+  if (!sequence) return;
+  const isCampaign = sequence === campaign;
+  els['level-nav'].setAttribute('aria-label', isCampaign ? 'Campaign levels' : 'Workshop levels');
+  els['level-nav'].replaceChildren(...sequence.map((puzzle, index) => {
+    const link = document.createElement('a');
+    const solved = Boolean(progress[puzzle.id]?.completedAt);
+    link.href = puzzleHref(puzzle);
+    link.textContent = isCampaign ? String(index + 1) : (solved ? '✓' : String(index + 1));
+    link.classList.toggle('solved', solved);
+    const label = (index + 1) + '. ' + puzzle.title + (solved ? ', solved' : '');
+    link.setAttribute('aria-label', label);
+    link.title = label;
+    if (level === puzzle) link.setAttribute('aria-current', 'page');
+    link.addEventListener('click', event => followLink(event, link.href));
+    return link;
+  }));
+}
+
+function mark(kind, angle = 0, flipped = false) {
+  const element = document.createElement('span');
+  element.className = 'part ' + kind;
+  element.setAttribute('aria-hidden', 'true');
+  const symbols = readerSymbols[kind];
+  if (symbols) {
+    element.classList.add('reader');
+    const upper = symbols[flipped ? 1 : 0];
+    const lower = symbols[flipped ? 0 : 1];
+    for (const [label, className] of [
+      [upper, 'reader-label upper symbol-' + upper], ['↑', 'reader-exit upper symbol-' + upper],
+      ['→', 'straight'], ['↓', 'reader-exit lower symbol-' + lower],
+      [lower, 'reader-label lower symbol-' + lower],
+    ]) {
+      const port = document.createElement('span');
+      port.className = className;
+      port.textContent = label;
+      element.append(port);
+    }
+  } else {
+    element.textContent = toolByKind[kind].mark;
+    if (kind.startsWith('write')) {
+      element.classList.add('writer');
+      const arrow = document.createElement('span');
+      arrow.textContent = '›';
+      element.append(arrow);
+    }
+  }
+  element.style.setProperty('--rotation', angle * 90 + 'deg');
+  return element;
+}
+
+function readerExits(kind, facing, flipped) {
+  const symbols = readerSymbols[kind];
+  return [...symbols, ''].map(symbol => ({
+    symbol,
+    label: symbol || (level.extended ? 'Other or empty' : 'Empty'),
+    exit: readerDirection(facing, symbol, flipped, symbols),
+  }));
+}
+
+function buildBoard() {
+  boardElement.style.setProperty('--cols', level.width);
+  buttons = board.map((_, index) => {
+    const cell = button('', 'cell');
+    cell.dataset.index = index;
+    cell.tabIndex = index === focused ? 0 : -1;
+    return cell;
+  });
+  boardElement.replaceChildren(...buttons, robot);
+  for (const index of board.keys()) renderCell(index);
+}
+
+function renderCell(index) {
+  const cell = buttons[index];
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  const port = portAt(level, x, y);
+  const tile = board[index];
+  cell.replaceChildren();
+  cell.className = 'cell';
+  cell.classList.toggle('selected', index === focused);
+  if (port) {
+    const isInlet = port === level.start;
+    const icon = document.createElement('span');
+    icon.className = 'port-symbol';
+    icon.textContent = isInlet ? '➜' : '✓';
+    if (isInlet) icon.style.setProperty('--rotation', level.start.direction * 90 + 'deg');
+    icon.setAttribute('aria-hidden', 'true');
+    cell.classList.add(isInlet ? 'inlet' : 'outlet');
+    cell.setAttribute('aria-label', (isInlet ? 'Inlet' : 'Outlet') + ', row ' + (y + 1) + ', column ' + (x + 1));
+    cell.append(icon);
+  } else {
+    let label = tile ? toolByKind[tile.kind].label + ', ' + directions[tile.direction] : 'Empty';
+    cell.removeAttribute('title');
+    if (readerSymbols[tile?.kind]) {
+      label = toolByKind[tile.kind].label + '. ' + readerExits(tile.kind, tile.direction, tile.mirrored)
+        .map(({ label, exit }) => label + ' goes ' + directions[exit]).join(', ');
+      cell.title = label;
+    }
+    cell.setAttribute('aria-label', label + ', row ' + (y + 1) + ', column ' + (x + 1));
+    if (tile) cell.append(mark(tile.kind, tile.direction, tile.mirrored));
+  }
+}
+
+function renderTools() {
+  const active = document.activeElement?.dataset.tool;
+  const available = availableTools();
+  if (!available.some(definition => definition.kind === tool)) tool = available[0].kind;
+  els.tools.replaceChildren(...available.map((definition, index) => {
+    const item = button('', 'tool');
+    item.dataset.tool = definition.kind;
+    item.setAttribute('aria-pressed', String(tool === definition.kind));
+    const label = document.createElement('span');
+    const name = document.createElement('strong');
+    const detail = document.createElement('small');
+    name.textContent = !level.extended && definition.kind === 'reader' ? 'Reader' : definition.label;
+    detail.textContent = definition.detail;
+    label.append(name, detail);
+    const key = document.createElement('kbd');
+    key.textContent = index + 1;
+    item.append(mark(definition.kind, tool === definition.kind ? direction : 0,
+      readerSymbols[definition.kind] && mirrored), label, key);
+    item.addEventListener('click', () => selectTool(definition.kind));
+    return item;
+  }));
+  if (active) els.tools.querySelector('[data-tool="' + active + '"]')?.focus();
+  els.rotate.disabled = tool === 'erase' || tool === 'select';
+  els['placement-direction'].textContent = els.rotate.disabled ? '' : 'Next part faces ' + directions[direction] + '.';
+  els['mirror-next'].setAttribute('aria-pressed', String(mirrored));
+  const symbols = readerSymbols[tool];
+  els['reader-help'].hidden = !symbols;
+  if (symbols) {
+    els['reader-rule'].textContent = level.extended
+      ? 'Removes ' + symbols[0] + ' or ' + symbols[1] + ' from the front. Other symbols pass through unchanged.'
+      : 'Reads and removes the leftmost symbol. Only the remaining tape continues.';
+    const outputs = readerExits(tool, direction, mirrored).map(({ symbol, label, exit }) => {
+      const output = document.createElement('span');
+      if (symbol) output.className = 'symbol-' + symbol;
+      output.textContent = label + ' ' + arrows[exit] + ' ' + directions[exit];
+      return output;
+    });
+    els['reader-ports'].replaceChildren(...outputs);
+  }
+}
+
+function selectTool(kind) {
+  tool = kind;
+  renderTools();
+}
+
+function renderControls() {
+  let parts = 0;
+  for (const item of board) if (item) parts++;
+  els['part-count'].textContent = parts + (parts === 1 ? ' part' : ' parts');
+  els.undo.disabled = history.length === 0;
+  els.clear.disabled = parts === 0;
+  els.run.textContent = playback !== null ? 'Ⅱ Pause' : '▶ Run tests';
+  const tile = board[focused];
+  const x = focused % level.width;
+  const y = Math.floor(focused / level.width);
+  const port = portAt(level, x, y);
+  const label = tile ? toolByKind[tile.kind].label + ' facing ' + directions[tile.direction]
+    : port ? (port === level.start ? 'Inlet' : 'Outlet') : 'Empty';
+  els['selected-cell'].textContent = 'Row ' + (y + 1) + ', col ' + (x + 1) + ' · ' + label;
+  els['rotate-tile'].disabled = !tile;
+  els['mirror-tile'].hidden = !readerSymbols[tile?.kind];
+  els['mirror-tile'].setAttribute('aria-pressed', String(Boolean(tile?.mirrored)));
+}
+
+function formatExpected(expected) {
+  if (expected === true) return 'accept';
+  if (expected === false || expected === null) return 'reject';
+  return expected || 'empty tape';
+}
+
+function renderTape(container, tape) {
+  if (tape === true) {
+    const accept = document.createElement('span');
+    accept.className = 'accepted';
+    accept.textContent = 'Accept';
+    container.replaceChildren(accept);
+    return;
+  }
+  if (tape === false || tape === null) {
+    const reject = document.createElement('span');
+    reject.className = 'rejected';
+    reject.textContent = 'Reject';
+    container.replaceChildren(reject);
+    return;
+  }
+  if (tape === '') {
+    const empty = document.createElement('span');
+    empty.className = 'empty-tape';
+    empty.textContent = 'Empty';
+    container.replaceChildren(empty);
+    return;
+  }
+  const symbols = [...tape].map(letter => {
+    const symbol = document.createElement('span');
+    symbol.className = 'symbol symbol-' + letter;
+    symbol.textContent = letter;
+    return symbol;
+  });
+  container.replaceChildren(...symbols);
+}
+
+function renderRun(move = null, animate = false, skipped = false) {
+  const state = run.state;
+  const lastCell = previousRobot;
+  if (previousRobot !== null) buttons[previousRobot].classList.remove('robot');
+  const inside = state.x >= 0 && state.y >= 0 && state.x < level.width && state.y < level.height;
+  previousRobot = inside ? cellIndex(level, state.x, state.y) : lastCell;
+  if (previousRobot !== null) {
+    buttons[previousRobot].classList.add('robot');
+    robot.style.setProperty('--robot-x', previousRobot % level.width);
+    robot.style.setProperty('--robot-y', Math.floor(previousRobot / level.width));
+  }
+  robot.classList.toggle('moving', animate);
+  robot.classList.toggle('stopped', state.status !== 'running' && state.status !== 'accept');
+  const showBubble = (workshop.includes(level) || campaign.includes(level)) &&
+    input.length <= 4 && state.tape.length <= 4;
+  robot.hidden = !showBubble;
+  if (!robot.hidden) {
+    const tape = document.createElement('span');
+    tape.className = 'robot-tape tape';
+    if (state.tape) renderTape(tape, state.tape);
+    else tape.textContent = '∅';
+    robot.replaceChildren(tape);
+  }
+  renderTape(els.tape, state.tape);
+  els.steps.textContent = state.steps + (state.steps === 1 ? ' move' : ' moves');
+
+  const heading = move ? directions[move.direction] : '';
+  let detail = '';
+  if (skipped) {
+    detail = 'Playback skipped ahead after 50 moves.';
+  } else if (readerSymbols[move?.kind]) {
+    detail = move.symbol
+      ? 'Reader removed ' + move.symbol + ' and sent the robot ' + heading + '.'
+      : state.tape ? 'Reader passed ' + state.tape[0] + ' through ' + heading + '.'
+        : 'Reader sent the empty tape ' + heading + '.';
+  } else if (move?.symbol) {
+    detail = 'Writer appended ' + move.symbol + ' and sent the robot ' + heading + '.';
+  }
+  if (state.status === 'reject') {
+    detail += (detail ? ' ' : '') + (inside ? 'The robot hit a gap.' : 'The robot left the board.');
+  } else if (state.status !== 'running') {
+    detail += (detail ? ' ' : '') + describeOutcome(state) + '.';
+  }
+  els['move-detail'].textContent = detail;
+}
+
+function renderCases() {
+  const active = document.activeElement?.dataset.case;
+  const inputs = failure && !level.samples.includes(failure.input)
+    ? [...level.samples, failure.input] : level.samples;
+  els.cases.replaceChildren(...inputs.map((sample, index) => {
+    const item = button('', 'case');
+    item.dataset.case = String(index);
+    const expected = level.solve(sample);
+    const result = verification?.results.find(test => test.input === sample);
+    item.setAttribute('aria-pressed', String(input === sample));
+    const inTape = document.createElement('span');
+    const arrow = document.createElement('span');
+    const outTape = document.createElement('span');
+    const indicator = document.createElement('span');
+    inTape.className = 'tape';
+    outTape.className = 'tape';
+    arrow.className = 'case-arrow';
+    arrow.textContent = '→';
+    indicator.className = 'case-indicator';
+    if (result) {
+      indicator.textContent = result.passed ? '✓' : '×';
+      indicator.classList.add(result.passed ? 'passed' : 'failed');
+    }
+    renderTape(inTape, sample);
+    renderTape(outTape, expected);
+    item.append(inTape, arrow, outTape, indicator);
+    const label = 'Input ' + (sample || 'empty') + ', expected ' + formatExpected(expected) +
+      (result ? (result.passed ? ', passed' : ', failed') : '');
+    item.setAttribute('aria-label', label);
+    item.title = label;
+    item.addEventListener('click', () => selectCase(sample));
+    return item;
+  }));
+  if (active !== undefined) els.cases.querySelector('[data-case="' + active + '"]')?.focus();
+}
+
+function selectCase(sample) {
+  stopPlayback();
+  input = sample;
+  run = startRun(level, board, input);
+  renderCases();
+  renderRun();
+  renderControls();
+}
+
+function stopPlayback() {
+  if (playback !== null) {
+    clearInterval(playback);
+    playback = null;
+  }
+}
+
+function resetRun() {
+  stopPlayback();
+  verification = null;
+  failure = null;
+  if (!level.samples.includes(input)) input = level.samples[0];
+  run = startRun(level, board, input);
+  setResult(progress[level.id].completedAt ? 'Solved previously on this device.' : '');
+  els.failure.hidden = true;
+  els.next.hidden = true;
+  renderRun();
+  renderControls();
+}
+
+function setResult(message, tone = '') {
+  els.result.textContent = message;
+  els.result.className = 'result ' + tone;
+}
+
+function describeOutcome(state) {
+  if (state.status === 'accept') {
+    if (typeof level.solve(input) === 'boolean') return 'Accepted';
+    return state.tape ? 'Delivered ' + state.tape : 'Delivered an empty tape';
+  }
+  if (state.status === 'reject') return 'Rejected';
+  if (state.status === 'loop') return 'Robot is stuck in a loop';
+  return 'Run exceeded the simulation limit';
+}
+
+function completeTests() {
+  stopPlayback();
+  verification = verify(level, board);
+  failure = verification.results.find(result => !result.passed);
+  if (verification.passed) {
+    const record = progress[level.id];
+    record.completedAt ??= Date.now();
+    if (level.date) record.elapsed ??= Math.max(0, record.completedAt - record.startedAt);
+    saveProgress();
+    setResult('Passed all ' + verification.results.length + ' test cases.', 'passed');
+    els.next.hidden = !nextPuzzle();
+    renderLevelNav();
+    renderTimer();
+  } else {
+    const count = verification.results.filter(result => result.passed).length;
+    setResult(count + ' of ' + verification.results.length + ' cases passed.', 'failed');
+    els.next.hidden = true;
+  }
+  els.failure.hidden = !failure;
+  renderCases();
+  renderControls();
+}
+
+function beginRun() {
+  if (playback !== null) {
+    stopPlayback();
+    setResult('Paused.');
+    renderControls();
+    return;
+  }
+  if (run.state.status !== 'running') {
+    run = startRun(level, board, input);
+    renderRun();
+  }
+  setResult('Running selected tape…');
+  playback = setInterval(() => {
+    if (run.state.steps >= 50) {
+      run.finish();
+      renderRun(null, false, true);
+    } else {
+      renderRun(run.step(), true);
+    }
+    if (run.state.status !== 'running') completeTests();
+  }, 280);
+  renderControls();
+}
+
+function stepRun() {
+  stopPlayback();
+  if (run.state.status !== 'running') {
+    run = startRun(level, board, input);
+    renderRun();
+  }
+  setResult('');
+  renderRun(run.step(), true);
+  renderControls();
+}
+
+function remember() {
+  history.push(board.slice());
+  if (history.length > 100) history.shift();
+}
+
+function saveBoard() {
+  progress[level.id].board = board;
+  saveProgress();
+  resetRun();
+  renderCases();
+}
+
+function applyPart(index, part, group = null) {
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  if (portAt(level, x, y)) return;
+  if (part && !allowsTile(level, part.kind)) return;
+  const current = board[index];
+  if (current?.kind === part?.kind && current?.direction === part?.direction &&
+      Boolean(current?.mirrored) === Boolean(part?.mirrored)) return;
+  if (!group || !group.changed) remember();
+  if (group) group.changed = true;
+  board[index] = part;
+  renderCell(index);
+  saveBoard();
+}
+
+function paint(index, group = null) {
+  if (tool === 'select') return;
+  const part = tool === 'erase' ? null : { kind: tool, direction };
+  if (readerSymbols[tool] && mirrored) part.mirrored = true;
+  applyPart(index, part, group);
+}
+
+function clearBoard() {
+  if (board.every(tile => tile === null)) return;
+  remember();
+  board = emptyBoard(level);
+  for (const index of board.keys()) renderCell(index);
+  saveBoard();
+}
+
+function undo() {
+  if (history.length === 0) return;
+  board = history.pop();
+  for (const index of board.keys()) renderCell(index);
+  saveBoard();
+}
+
+function setFocus(index) {
+  buttons[focused].classList.remove('selected');
+  buttons[focused].tabIndex = -1;
+  buttons[index].tabIndex = 0;
+  buttons[index].classList.add('selected');
+  focused = index;
+  buttons[index].focus({ preventScroll: true });
+  renderControls();
+}
+
+function eventCell(event) {
+  const element = event.target.closest('.cell');
+  return element ? Number(element.dataset.index) : null;
+}
+
+function renderTimer() {
+  if (!level?.date) return;
+  const record = progress[level.id];
+  const seconds = Math.floor(Math.max(0, record.elapsed ?? Date.now() - record.startedAt) / 1000);
+  els.elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+boardElement.addEventListener('pointerdown', event => {
+  const index = eventCell(event);
+  if (index === null || event.pointerType === 'touch' || event.button !== 0) return;
+  event.preventDefault();
+  setFocus(index);
+  if (event.shiftKey || tool === 'select') return;
+  drawing = { id: event.pointerId, changed: false };
+  paint(index, drawing);
+});
+boardElement.addEventListener('pointerover', event => {
+  const index = eventCell(event);
+  if (index === null || event.pointerType === 'touch') return;
+  if (drawing?.id === event.pointerId && (event.buttons & 1)) paint(index, drawing);
+});
+for (const type of ['pointerup', 'pointercancel', 'blur']) {
+  window.addEventListener(type, () => { drawing = null; });
+}
+boardElement.addEventListener('click', event => {
+  const index = eventCell(event);
+  if (index === null) return;
+  setFocus(index);
+  if (!event.shiftKey) paint(index);
+});
+boardElement.addEventListener('contextmenu', event => {
+  const index = eventCell(event);
+  if (index === null) return;
+  event.preventDefault();
+  setFocus(index);
+  applyPart(index, null);
+});
+boardElement.addEventListener('keydown', event => {
+  const index = eventCell(event);
+  if (index === null) return;
+  const key = event.key;
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  const offsets = {
+    ArrowLeft: x > 0 ? -1 : 0,
+    ArrowRight: x < level.width - 1 ? 1 : 0,
+    ArrowUp: y > 0 ? -level.width : 0,
+    ArrowDown: y < level.height - 1 ? level.width : 0,
+  };
+  if (Object.hasOwn(offsets, key)) {
+    event.preventDefault();
+    setFocus(index + offsets[key]);
+  } else if (key === 'Delete' || key === 'Backspace') {
+    event.preventDefault();
+    applyPart(index, null);
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    undo();
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const available = availableTools();
+  const index = Number(event.key) - 1;
+  if (available[index]) selectTool(available[index].kind);
+  const key = event.key.toLowerCase();
+  if (key === 'r') (event.shiftKey ? els.rotate : els['rotate-tile']).click();
+  if (key === 'f') (event.shiftKey ? els['mirror-next'] : els['mirror-tile']).click();
+});
+
+els.rotate.addEventListener('click', () => {
+  direction = (direction + 1) % directions.length;
+  renderTools();
+});
+els['rotate-tile'].addEventListener('click', () => {
+  const tile = board[focused];
+  if (tile) applyPart(focused, { ...tile, direction: (tile.direction + 1) % directions.length });
+});
+els['mirror-tile'].addEventListener('click', () => {
+  const tile = board[focused];
+  if (readerSymbols[tile?.kind]) applyPart(focused, { ...tile, mirrored: !tile.mirrored });
+});
+els['mirror-next'].addEventListener('click', () => {
+  if (!readerSymbols[tool]) return;
+  mirrored = !mirrored;
+  renderTools();
+});
+els.run.addEventListener('click', beginRun);
+els.step.addEventListener('click', stepRun);
+els.clear.addEventListener('click', clearBoard);
+els.undo.addEventListener('click', undo);
+els['copy-board'].addEventListener('click', async () => {
+  const request = ++copyRequest;
+  const expected = level.solve(input);
+  const state = run.state;
+  const expectedText = expected === true ? 'accept'
+    : (expected === false || expected === null) ? 'reject'
+      : 'deliver ' + JSON.stringify(expected);
+  const snapshot = [
+    'Relay Works — ' + level.title + ' (' + level.id + ')',
+    level.description,
+    '',
+    formatBoard(level, board),
+    '',
+    'Selected input ' + JSON.stringify(input) + ' · Expected ' + expectedText,
+    'Run ' + state.status + ' after ' + state.steps + ' moves, tape ' + JSON.stringify(state.tape),
+    'Position row ' + (state.y + 1) + ', column ' + (state.x + 1),
+  ].join('\n');
+
+  try {
+    await navigator.clipboard.writeText(snapshot);
+    if (request !== copyRequest) return;
+    els['board-export'].hidden = true;
+    els['copy-board'].textContent = 'Copied';
+    els['copy-status'].textContent = 'Board copied. Paste it into your message.';
+    setTimeout(() => {
+      if (request === copyRequest) els['copy-board'].textContent = 'Copy board';
+    }, 1400);
+  } catch {
+    if (request !== copyRequest) return;
+    els['board-text'].value = snapshot;
+    els['board-export'].hidden = false;
+    els['board-text'].focus();
+    els['board-text'].select();
+  }
+});
+els['close-export'].addEventListener('click', () => {
+  els['board-export'].hidden = true;
+  els['copy-board'].focus();
+});
+els.hint.addEventListener('click', () => {
+  els['hint-text'].hidden = !els['hint-text'].hidden;
+  els.hint.setAttribute('aria-expanded', String(!els['hint-text'].hidden));
+});
+els.failure.addEventListener('click', () => {
+  if (!failure) return;
+  selectCase(failure.input);
+  setResult(describeOutcome(failure.actual) + '. Expected ' + formatExpected(failure.expected) + '.', 'failed');
+});
+els.next.addEventListener('click', () => {
+  const next = nextPuzzle();
+  if (next) navigate(puzzleHref(next));
+});
+els.share.addEventListener('click', () => copyPuzzleLink(els.share, dailyHref(level.date)));
+els['campaign-tab'].addEventListener('click', event => followLink(event, './'));
+els['workshop-tab'].addEventListener('click', event => followLink(event, workshopHref(workshop[0])));
+els['challenges-tab'].addEventListener('click', event => followLink(event, challengeHref('standard')));
+els['daily-tab'].addEventListener('click', event => followLink(event, dailyHref(utcDate())));
+els['challenge-puzzle'].addEventListener('change', () => {
+  const puzzle = contracts.find(entry => entry.id === els['challenge-puzzle'].value);
+  navigate(puzzle ? contractHref(puzzle) : challengeHref('standard'));
+});
+els.difficulty.addEventListener('change', () => navigate(challengeHref(els.difficulty.value, level.seed)));
+els['new-challenge'].addEventListener('click', () => {
+  const random = new Uint32Array(1);
+  let puzzle;
+  do {
+    crypto.getRandomValues(random);
+    const seed = random[0].toString(16).padStart(8, '0');
+    puzzle = challengeFor(level.difficulty, seed);
+  } while (puzzle.description === level.description);
+  navigate(challengeHref(puzzle.difficulty, puzzle.seed));
+});
+els['copy-challenge'].addEventListener('click', () =>
+  copyPuzzleLink(els['copy-challenge'], level.difficulty ? challengeHref(level.difficulty, level.seed) : contractHref(level)));
+window.addEventListener('popstate', () => openLevel(route()));
+
+for (const puzzle of contracts) {
+  const option = document.createElement('option');
+  option.value = puzzle.id;
+  option.textContent = puzzle.title;
+  els['challenge-puzzle'].append(option);
+}
+openLevel(route());
+setInterval(renderTimer, 1000);

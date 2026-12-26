@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14191c">
+  <meta name="description" content="Build conveyor circuits that sort and rewrite robot tapes across 31 campaign challenges, workshop tutorials, and daily puzzles.">
+  <title>Relay Works</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">↪</span>Relay Works</a>
+      <nav class="tabs" aria-label="Game mode">
+        <a id="campaign-tab" href="./">Campaign</a>
+        <a id="workshop-tab" href="?workshop=delivery">Workshop</a>
+        <a id="challenges-tab" href="?challenge=standard">Challenges</a>
+        <a id="daily-tab" href="?daily">Daily challenge</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="mission" aria-labelledby="mission-title">
+      <div>
+        <div id="mission-context" class="eyebrow"></div>
+        <h1 id="mission-title"></h1>
+        <p id="mission-description"></p>
+        <div id="daily-meta" class="daily-meta" hidden>
+          <span>Target time <strong>≈ 10 min</strong></span>
+          <span class="dot" aria-hidden="true"></span>
+          <span>Elapsed <strong id="elapsed">0:00</strong></span>
+          <button type="button" class="text-button" id="share">Copy daily link</button>
+        </div>
+      </div>
+      <nav id="level-nav" class="level-nav" aria-label="Levels"></nav>
+      <div id="challenge-controls" class="challenge-controls" hidden>
+        <label for="challenge-puzzle">Puzzle</label>
+        <select id="challenge-puzzle">
+          <option value="">Generated challenge</option>
+        </select>
+        <label id="difficulty-label" for="difficulty">Difficulty</label>
+        <select id="difficulty">
+          <option value="easy">Easy</option>
+          <option value="standard">Standard</option>
+          <option value="expert">Expert</option>
+        </select>
+        <button type="button" class="secondary-button" id="new-challenge">New puzzle</button>
+        <button type="button" class="text-button" id="copy-challenge">Copy puzzle link</button>
+      </div>
+    </section>
+
+    <div class="layout">
+      <section class="panel workbench" aria-labelledby="board-title">
+        <div class="panel-heading">
+          <div class="heading-left">
+            <h2 id="board-title">Circuit board</h2>
+            <span class="dimensions" id="dimensions"></span>
+          </div>
+          <div class="board-actions">
+            <button type="button" id="copy-board" class="quiet-button" title="Copy a text snapshot of the circuit and selected test" aria-controls="board-export">Copy board</button>
+            <button type="button" id="undo" class="quiet-button" title="Undo (Ctrl or Cmd + Z)">↶ <span>Undo</span></button>
+            <button type="button" id="clear" class="quiet-button">Clear</button>
+          </div>
+        </div>
+        <div id="board-export" class="board-export" hidden>
+          <label for="board-text">Copy this snapshot and paste it into your message.</label>
+          <button type="button" id="close-export" class="quiet-button">Close</button>
+          <textarea id="board-text" readonly spellcheck="false" wrap="off" rows="8"></textarea>
+        </div>
+        <span id="copy-status" class="visually-hidden" role="status"></span>
+        <div class="board-wrap">
+          <div id="board" class="board" role="group" aria-labelledby="board-title"></div>
+        </div>
+        <div class="board-legend">
+          <span><i class="legend-port inlet" aria-hidden="true">→</i> Inlet</span>
+          <span><i class="legend-port outlet" aria-hidden="true">✓</i> Outlet</span>
+          <span id="part-count"></span>
+        </div>
+        <div class="selection-actions">
+          <span id="selected-cell"></span>
+          <button type="button" class="quiet-button" id="rotate-tile">Rotate tile <kbd>R</kbd></button>
+          <button type="button" class="quiet-button" id="mirror-tile" hidden>Mirror tile <kbd>F</kbd></button>
+        </div>
+        <div class="runtime">
+          <div class="runtime-info">
+            <div class="eyebrow">Live tape</div>
+            <div id="tape" class="tape" aria-label="Current tape"></div>
+            <div id="move-detail" class="move-detail" aria-live="polite"></div>
+          </div>
+          <span class="step-count" id="steps"></span>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="panel tool-panel" aria-labelledby="tools-title">
+          <div class="side-heading">
+            <h2 id="tools-title">Parts</h2>
+            <button type="button" id="rotate" class="quiet-button">Rotate next <kbd>Shift R</kbd></button>
+          </div>
+          <div id="tools" class="tools" role="group" aria-label="Select part"></div>
+          <p id="placement-direction" class="placement-direction"></p>
+          <div id="reader-help" class="reader-help" hidden>
+            <p id="reader-rule"></p>
+            <div id="reader-ports" class="reader-ports"></div>
+            <button type="button" class="quiet-button" id="mirror-next" aria-pressed="false">Mirror next <kbd>Shift F</kbd></button>
+          </div>
+          <details class="instructions">
+            <summary>Building tips</summary>
+            <p>A reader inspects the leftmost symbol to choose one of three exits. Facing east, a B/R reader sends B (blue) up, R (red) down, and an empty or unmatched tape straight ahead. Mirror swaps the two color exits. A writer appends a symbol at the end of the tape.</p>
+            <p>Click or drag to place parts. Use Select, Shift-click, or Tab to the board and use the arrow keys to choose a tile. R rotates the selected tile. Shift+R rotates the next part. Right-click or press Delete to erase.</p>
+          </details>
+        </section>
+
+        <section class="panel test-panel" aria-labelledby="tests-title">
+          <div class="side-heading">
+            <h2 id="tests-title">Test cases</h2>
+            <button class="text-button" id="hint" type="button" aria-expanded="false" aria-controls="hint-text">Hint</button>
+          </div>
+          <div id="hint-text" class="hint" hidden></div>
+          <p class="test-note">Run tests to watch the selected sample, then check the full set.</p>
+          <div id="cases" class="cases" role="group" aria-label="Sample tapes"></div>
+          <div class="test-actions">
+            <button type="button" id="run" class="primary-button">▶ Run tests</button>
+            <button type="button" id="step" class="secondary-button">Step</button>
+          </div>
+          <div id="result" class="result" aria-live="polite"></div>
+          <button type="button" id="failure" class="text-button" hidden>Inspect failing tape</button>
+          <button type="button" id="next" class="secondary-button" hidden>Next puzzle →</button>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

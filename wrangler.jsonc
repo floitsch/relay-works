@@ -1,0 +1,8 @@
+{
+  "name": "relay-works",
+  "account_id": "4b000dfd68f2ceb69331f3d022af7f6e",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "."
+  }
+}
