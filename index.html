@@ -61,10 +61,16 @@
             <span class="dimensions" id="dimensions"></span>
           </div>
           <div class="board-actions">
-            <button type="button" id="copy-board" class="quiet-button" title="Copy a text snapshot of the circuit and selected test" aria-controls="board-export">Copy board</button>
-            <button type="button" id="undo" class="quiet-button" title="Undo (Ctrl or Cmd + Z)">↶ <span>Undo</span></button>
-            <button type="button" id="clear" class="quiet-button">Clear</button>
+            <button type="button" id="guide-toggle" class="action-pill" aria-expanded="false" aria-controls="guide-panel" data-tip="Show or hide the quick-start guide and part rules for this puzzle.">? <span>Guide</span></button>
+            <button type="button" id="undo" class="action-pill" data-tip="Undo last board change (Shortcut: Z or Ctrl/Cmd + Z)">↶ <span>Undo</span> <kbd>Z</kbd></button>
+            <button type="button" id="redo" class="action-pill" data-tip="Redo board change (Shortcut: Y, Shift + Z, or Ctrl/Cmd + Shift + Z)">↷ <span>Redo</span> <kbd>Y</kbd></button>
+            <button type="button" id="clear" class="action-pill" data-tip="Remove all placed parts from the board (can be undone with Z)">Clear</button>
+            <button type="button" id="copy-board" class="action-pill" data-tip="Copy a text snapshot of your circuit and current test run" aria-controls="board-export">Copy board</button>
           </div>
+        </div>
+        <div id="guide-panel" class="guide-panel" hidden>
+          <div id="guide-content" class="guide-content"></div>
+          <button type="button" id="close-guide" class="quiet-button guide-close" aria-label="Dismiss guide" data-tip="Hide guide (click ? Guide anytime to reopen)">×</button>
         </div>
         <div id="board-export" class="board-export" hidden>
           <label for="board-text">Copy this snapshot and paste it into your message.</label>
@@ -76,17 +82,18 @@
           <div id="board" class="board" role="group" aria-labelledby="board-title"></div>
         </div>
         <div class="board-legend">
-          <span><i class="legend-port inlet" aria-hidden="true">→</i> Inlet</span>
-          <span><i class="legend-port outlet" aria-hidden="true">✓</i> Outlet</span>
-          <span id="part-count"></span>
+          <span data-tip="Inlet (entrance) — Each test spawns a robot here carrying an input tape. One-way hatch: running back into the inlet rejects the robot."><i class="legend-port inlet" aria-hidden="true"><span class="inlet-hatch"></span></i> Inlet (entrance)</span>
+          <span data-tip="Outlet (exit) — Reaching this cell accepts the robot (and checks its delivered tape in OUTPUT puzzles)."><i class="legend-port outlet" aria-hidden="true">✓</i> Outlet (exit)</span>
+          <span data-tip="Robot — Carries a color tape through your circuit, moving one tile per step along the arrows."><i class="legend-robot" aria-hidden="true"><span class="robot-face"></span></i> Robot</span>
+          <span id="part-count" data-tip="Total parts placed on the circuit board"></span>
         </div>
         <div class="selection-actions">
           <span id="selected-cell"></span>
-          <button type="button" class="quiet-button" id="rotate-tile">Rotate tile <kbd>R</kbd></button>
-          <button type="button" class="quiet-button" id="mirror-tile" hidden>Mirror tile <kbd>F</kbd></button>
+          <button type="button" class="quiet-button" id="rotate-tile" data-tip="Rotate the selected tile on the board 90° clockwise (Shortcut: R)">Rotate tile <kbd>R</kbd></button>
+          <button type="button" class="quiet-button" id="mirror-tile" data-tip="Swap the two color exits on the selected reader (Shortcut: F)" hidden>Mirror tile <kbd>F</kbd></button>
         </div>
         <div class="runtime">
-          <div class="runtime-info">
+          <div class="runtime-info" data-tip="The color tape currently carried by the robot. Readers inspect & remove from the LEFT; writers append to the RIGHT.">
             <div class="eyebrow">Live tape</div>
             <div id="tape" class="tape" aria-label="Current tape"></div>
             <div id="move-detail" class="move-detail" aria-live="polite"></div>
@@ -99,33 +106,34 @@
         <section class="panel tool-panel" aria-labelledby="tools-title">
           <div class="side-heading">
             <h2 id="tools-title">Parts</h2>
-            <button type="button" id="rotate" class="quiet-button">Rotate next <kbd>Shift R</kbd></button>
+            <button type="button" id="rotate" class="quiet-button" data-tip="Rotate the next part you place or drag 90° clockwise (Shortcut: Shift + R)">Rotate next <kbd>Shift R</kbd></button>
           </div>
-          <div id="tools" class="tools" role="group" aria-label="Select part"></div>
+          <div id="tools" class="tools" role="group" aria-label="Select or drag part"></div>
           <p id="placement-direction" class="placement-direction"></p>
           <div id="reader-help" class="reader-help" hidden>
             <p id="reader-rule"></p>
             <div id="reader-ports" class="reader-ports"></div>
-            <button type="button" class="quiet-button" id="mirror-next" aria-pressed="false">Mirror next <kbd>Shift F</kbd></button>
+            <button type="button" class="quiet-button" id="mirror-next" aria-pressed="false" data-tip="Swap the two color exits on the next reader you place or drag (Shortcut: Shift + F)">Mirror next <kbd>Shift F</kbd></button>
           </div>
           <details class="instructions">
-            <summary>Building tips</summary>
-            <p>A reader inspects the leftmost symbol to choose one of three exits. Facing east, a B/R reader sends B (blue) up, R (red) down, and an empty or unmatched tape straight ahead. Mirror swaps the two color exits. A writer appends a symbol at the end of the tape.</p>
-            <p>Click or drag to place parts. Use Select, Shift-click, or Tab to the board and use the arrow keys to choose a tile. R rotates the selected tile. Shift+R rotates the next part. Right-click or press Delete to erase.</p>
+            <summary>Building tips &amp; shortcuts</summary>
+            <p>Each test spawns a <strong>robot</strong> carrying a colored <strong>tape</strong> at the <strong>Inlet</strong> (one-way spawn hatch — running back into it rejects). Guide valid robots to the <strong>Outlet</strong>; stepping onto an empty cell or off the board rejects.</p>
+            <p>A <strong>reader</strong> removes the leftmost matching symbol to pick one of three exits (unmatched or empty tapes go straight). A <strong>writer</strong> appends a symbol to the right end of the tape.</p>
+            <p><strong>Place &amp; move:</strong> Click or drag parts from the Parts list onto the board, drag across empty cells to draw belt paths, or drag an existing tile on the board to move it. Click a matching tile or press <kbd>R</kbd> to rotate, <kbd>F</kbd> to mirror, right-click or <kbd>Delete</kbd> to erase, <kbd>Z</kbd> (<kbd>Ctrl+Z</kbd>) to undo, and <kbd>Y</kbd> (<kbd>Ctrl+Shift+Z</kbd>) to redo.</p>
           </details>
         </section>
 
         <section class="panel test-panel" aria-labelledby="tests-title">
           <div class="side-heading">
             <h2 id="tests-title">Test cases</h2>
-            <button class="text-button" id="hint" type="button" aria-expanded="false" aria-controls="hint-text">Hint</button>
+            <button class="text-button" id="hint" type="button" aria-expanded="false" aria-controls="hint-text" data-tip="Show or hide a puzzle-specific hint">Hint</button>
           </div>
           <div id="hint-text" class="hint" hidden></div>
           <p class="test-note">Run tests to watch the selected sample, then check the full set.</p>
           <div id="cases" class="cases" role="group" aria-label="Sample tapes"></div>
           <div class="test-actions">
-            <button type="button" id="run" class="primary-button">▶ Run tests</button>
-            <button type="button" id="step" class="secondary-button">Step</button>
+            <button type="button" id="run" class="primary-button" data-tip="Run the selected tape on the board and verify all hidden test cases">▶ Run tests</button>
+            <button type="button" id="step" class="secondary-button" data-tip="Advance the robot by one single move to inspect your circuit step by step">Step</button>
           </div>
           <div id="result" class="result" aria-live="polite"></div>
           <button type="button" id="failure" class="text-button" hidden>Inspect failing tape</button>
@@ -134,5 +142,7 @@
       </aside>
     </div>
   </main>
+  <div id="hover-tip" class="hover-tip" role="tooltip" hidden></div>
+  <div id="drag-ghost" class="drag-ghost" aria-hidden="true" hidden></div>
 </body>
 </html>

@@ -29,10 +29,13 @@ const tools = [
 const toolByKind = Object.fromEntries(tools.map(tool => [tool.kind, tool]));
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
+const autoGuideLevels = new Set(['robotoast', 'robocoffee', 'robolamp', 'rc-cars', 'robocars', 'officers']);
+
 let progress = loadProgress();
 let level;
 let board;
-let history;
+let history = [];
+let redoHistory = [];
 let tool = 'belt';
 let direction = 0;
 let mirrored = false;
@@ -40,6 +43,12 @@ let buttons = [];
 let focused = 0;
 let previousRobot = null;
 let drawing = null;
+let paletteDrag = null;
+let tileDrag = null;
+let dropTarget = null;
+let handledPointerClick = false;
+let hoverTarget = null;
+let hoverTimer = null;
 let input;
 let run;
 let playback = null;
@@ -165,9 +174,11 @@ function openLevel(puzzle) {
     saveProgress();
   }
 
-  drawing = null;
+  cancelDrag();
+  hideTip();
   board = readBoard(level, progress[level.id].board);
   history = [];
+  redoHistory = [];
   tool = 'belt';
   direction = level.start.direction;
   mirrored = false;
@@ -214,11 +225,77 @@ function openLevel(puzzle) {
     els[id].setAttribute('aria-current', id === activeTab ? 'page' : 'false');
   }
   renderLevelNav();
+  renderGuide(autoGuideLevels.has(level.id) && !progress[level.id]?.completedAt && !progress._guideDismissed);
   buildBoard();
   renderTools();
   resetRun();
   renderCases();
   renderTimer();
+}
+
+function guideParagraph(...parts) {
+  const p = document.createElement('p');
+  for (const entry of parts) {
+    if (Array.isArray(entry)) {
+      const el = document.createElement(entry[0]);
+      el.textContent = entry[1];
+      p.append(el);
+    } else {
+      p.append(entry);
+    }
+  }
+  return p;
+}
+
+function setGuideOpen(open) {
+  els['guide-panel'].hidden = !open;
+  els['guide-toggle'].setAttribute('aria-expanded', String(open));
+}
+
+function renderGuide(open = false) {
+  const lines = [];
+  if (level.id === 'robotoast') {
+    lines.push(
+      guideParagraph('Each test spawns a ', ['strong', 'robot'], ' at the top ', ['strong', 'Inlet'], ' carrying a color ', ['strong', 'tape'], ' (like B R).'),
+      guideParagraph('Drag ', ['strong', 'Belt'], ' from Parts onto the board — or click & drag straight down from below the inlet to the ', ['strong', 'Outlet'], ' — then press ', ['strong', '▶ Run tests'], '. Hover any tile or button for details!'),
+    );
+  } else if (level.id === 'robocoffee') {
+    lines.push(
+      guideParagraph('A ', ['strong', 'B/R reader'], ' inspects and removes the ', ['strong', 'first (leftmost)'], ' symbol of the robot’s tape to choose one of three exits (empty tapes go straight).'),
+      guideParagraph('In ', ['strong', 'ACCEPT'], ' puzzles, route valid robots to the ', ['strong', 'Outlet'], ' and leave invalid exits open so rejected robots step onto an empty cell.'),
+    );
+  } else if (level.id === 'robolamp') {
+    lines.push(
+      guideParagraph('To ignore a color (like Red), route that exit onto a ', ['strong', 'Belt'], ' that pushes the robot back into the same reader.'),
+      guideParagraph('Watch out: the ', ['strong', 'Inlet'], ' is a one-way spawn hatch, not a belt — sending a robot back into the inlet rejects it!'),
+    );
+  } else if (level.id === 'rc-cars') {
+    lines.push(
+      guideParagraph('In ', ['strong', 'OUTPUT'], ' puzzles, every robot must reach the ', ['strong', 'Outlet'], ' carrying the required output tape.'),
+      guideParagraph('A ', ['strong', 'Writer'], ' appends its symbol to the ', ['strong', 'right end'], ' of the tape, while readers always consume from the ', ['strong', 'left front'], '.'),
+    );
+  } else if (level.id === 'robocars') {
+    lines.push(
+      guideParagraph('A ', ['strong', 'B/R reader'], ' only consumes Blue and Red — if the front symbol is ', ['strong', 'Green (G)'], ' or ', ['strong', 'Yellow (Y)'], ', it passes straight through untouched!'),
+      guideParagraph('That makes Green and Yellow handy end-of-tape markers for multi-pass loops.'),
+    );
+  } else if (level.id === 'officers') {
+    lines.push(
+      guideParagraph('You now have the ', ['strong', 'G/Y reader'], ': it removes Green or Yellow from the front while passing Blue and Red straight through.'),
+    );
+  } else {
+    const isAccept = typeof level.solve(level.samples[0]) === 'boolean';
+    lines.push(
+      guideParagraph('Each test spawns a ', ['strong', 'robot'], ' carrying a color ', ['strong', 'tape'], ' at the ', ['strong', 'Inlet'], ' (one-way spawn hatch). ',
+        isAccept
+          ? 'Route matching robots to the Outlet and send non-matching ones into an empty cell to reject.'
+          : 'Rewrite the tape and deliver the expected output to the Outlet.'),
+      guideParagraph(['strong', 'Readers'], ' remove from the left front; ', ['strong', 'Writers'], ' append to the right end. Drag parts from Parts, drag across empty cells to draw belt paths, or drag placed tiles to move them. Shortcuts: ',
+        ['kbd', 'R'], ' rotate, ', ['kbd', 'F'], ' mirror, ', ['kbd', 'Z'], ' undo, ', ['kbd', 'Y'], ' redo.'),
+    );
+  }
+  els['guide-content'].replaceChildren(...lines);
+  setGuideOpen(open);
 }
 
 function renderLevelNav() {
@@ -306,21 +383,46 @@ function renderCell(index) {
   if (port) {
     const isInlet = port === level.start;
     const icon = document.createElement('span');
-    icon.className = 'port-symbol';
-    icon.textContent = isInlet ? '➜' : '✓';
-    if (isInlet) icon.style.setProperty('--rotation', level.start.direction * 90 + 'deg');
+    if (isInlet) {
+      icon.className = 'inlet-hatch';
+      icon.style.setProperty('--rotation', level.start.direction * 90 + 'deg');
+    } else {
+      icon.className = 'port-symbol';
+      icon.textContent = '✓';
+    }
     icon.setAttribute('aria-hidden', 'true');
     cell.classList.add(isInlet ? 'inlet' : 'outlet');
-    cell.setAttribute('aria-label', (isInlet ? 'Inlet' : 'Outlet') + ', row ' + (y + 1) + ', column ' + (x + 1));
+    const portName = isInlet ? 'Inlet (entrance)' : 'Outlet (exit)';
+    cell.setAttribute('aria-label', portName + ', row ' + (y + 1) + ', column ' + (x + 1));
+    cell.dataset.tip = isInlet
+      ? `Inlet (row ${y + 1}, col ${x + 1})\nRobots spawn here carrying an input tape and move ${directions[level.start.direction]}.\nOne-way hatch — running back into the inlet rejects the robot.`
+      : `Outlet (row ${y + 1}, col ${x + 1})\nReaching this cell accepts the robot${typeof level.solve(level.samples[0]) === 'boolean' ? '.' : ' and delivers its current tape.'}`;
     cell.append(icon);
   } else {
+    cell.classList.toggle('has-part', Boolean(tile));
     let label = tile ? toolByKind[tile.kind].label + ', ' + directions[tile.direction] : 'Empty';
-    cell.removeAttribute('title');
-    if (readerSymbols[tile?.kind]) {
-      label = toolByKind[tile.kind].label + '. ' + readerExits(tile.kind, tile.direction, tile.mirrored)
-        .map(({ label, exit }) => label + ' goes ' + directions[exit]).join(', ');
-      cell.title = label;
+    let tip;
+    if (!tile) {
+      tip = `Empty cell (row ${y + 1}, col ${x + 1})\nClick or drag to place parts. Stepping onto an empty cell rejects the robot.`;
+    } else if (readerSymbols[tile.kind]) {
+      const exits = readerExits(tile.kind, tile.direction, tile.mirrored);
+      label = toolByKind[tile.kind].label + '. ' + exits
+        .map(({ label: sym, exit }) => sym + ' goes ' + directions[exit]).join(', ');
+      tip = `${toolByKind[tile.kind].label} (row ${y + 1}, col ${x + 1})\n` +
+        'Removes leftmost matching symbol:\n' +
+        exits.map(({ label: sym, exit }) => `• ${sym} ${arrows[exit]} ${directions[exit]}`).join('\n') +
+        '\nDrag to move · R rotates · F mirrors · Right-click erases';
+    } else if (tile.kind.startsWith('write')) {
+      const sym = tile.kind.slice(-1);
+      tip = `${toolByKind[tile.kind].label} facing ${directions[tile.direction]} (row ${y + 1}, col ${x + 1})\n` +
+        `Appends ${sym} to the RIGHT end of the tape, then moves ${directions[tile.direction]}.\n` +
+        'Drag to move · R rotates · Right-click erases';
+    } else {
+      tip = `Belt facing ${directions[tile.direction]} (row ${y + 1}, col ${x + 1})\n` +
+        `Moves the robot 1 cell ${directions[tile.direction]} without changing its tape.\n` +
+        'Drag to move · Click or R to rotate · Right-click erases';
     }
+    cell.dataset.tip = tip;
     cell.setAttribute('aria-label', label + ', row ' + (y + 1) + ', column ' + (x + 1));
     if (tile) cell.append(mark(tile.kind, tile.direction, tile.mirrored));
   }
@@ -342,12 +444,24 @@ function renderTools() {
     label.append(name, detail);
     const key = document.createElement('kbd');
     key.textContent = index + 1;
-    item.append(mark(definition.kind, tool === definition.kind ? direction : 0,
+    const partAngle = definition.kind === 'erase' || definition.kind === 'select' ? 0 : direction;
+    item.dataset.tip = toolTipText(definition, index + 1);
+    item.append(mark(definition.kind, partAngle,
       readerSymbols[definition.kind] && mirrored), label, key);
     item.addEventListener('click', () => selectTool(definition.kind));
+    if (definition.kind !== 'select') {
+      item.addEventListener('pointerdown', event => startPaletteDrag(event, definition.kind));
+    }
     return item;
   }));
   if (active) els.tools.querySelector('[data-tool="' + active + '"]')?.focus();
+  updateToolDetails();
+}
+
+function updateToolDetails() {
+  for (const item of els.tools.children) {
+    item.setAttribute('aria-pressed', String(item.dataset.tool === tool));
+  }
   els.rotate.disabled = tool === 'erase' || tool === 'select';
   els['placement-direction'].textContent = els.rotate.disabled ? '' : 'Next part faces ' + directions[direction] + '.';
   els['mirror-next'].setAttribute('aria-pressed', String(mirrored));
@@ -367,9 +481,29 @@ function renderTools() {
   }
 }
 
+function toolTipText(definition, shortcut) {
+  const kind = definition.kind;
+  if (kind === 'belt') {
+    return `Belt (Shortcut: ${shortcut})\nMoves the robot 1 cell ${directions[direction]} without changing its tape.\nClick to select, drag onto a cell, or drag across empty cells to auto-draw a belt path.`;
+  }
+  if (readerSymbols[kind]) {
+    const exits = readerExits(kind, direction, mirrored)
+      .map(({ label, exit }) => `• ${label} ${arrows[exit]} ${directions[exit]}`).join('\n');
+    return `${definition.label} (Shortcut: ${shortcut})\nInspects & removes the leftmost matching symbol:\n${exits}\nClick to select or drag onto the board · Shift+R rotates · Shift+F mirrors.`;
+  }
+  if (kind.startsWith('write')) {
+    return `${definition.label} (Shortcut: ${shortcut})\nAppends ${kind.slice(-1)} to the RIGHT end of the tape, then moves ${directions[direction]}.\nClick to select or drag onto the board · Shift+R rotates.`;
+  }
+  if (kind === 'erase') {
+    return `Eraser (Shortcut: ${shortcut})\nClick or drag across cells to remove parts (or right-click any cell).`;
+  }
+  return `Select (Shortcut: ${shortcut})\nClick a cell to inspect, rotate (R), or mirror (F) it without placing a new part.\nTip: you can drag any placed tile on the board to move it anytime!`;
+}
+
 function selectTool(kind) {
+  if (tool === kind) return;
   tool = kind;
-  renderTools();
+  updateToolDetails();
 }
 
 function renderControls() {
@@ -377,6 +511,7 @@ function renderControls() {
   for (const item of board) if (item) parts++;
   els['part-count'].textContent = parts + (parts === 1 ? ' part' : ' parts');
   els.undo.disabled = history.length === 0;
+  els.redo.disabled = redoHistory.length === 0;
   els.clear.disabled = parts === 0;
   els.run.textContent = playback !== null ? 'Ⅱ Pause' : '▶ Run tests';
   const tile = board[focused];
@@ -441,15 +576,34 @@ function renderRun(move = null, animate = false, skipped = false) {
   }
   robot.classList.toggle('moving', animate);
   robot.classList.toggle('stopped', state.status !== 'running' && state.status !== 'accept');
-  const showBubble = (workshop.includes(level) || campaign.includes(level)) &&
-    input.length <= 4 && state.tape.length <= 4;
-  robot.hidden = !showBubble;
+  robot.hidden = previousRobot === null;
   if (!robot.hidden) {
-    const tape = document.createElement('span');
-    tape.className = 'robot-tape tape';
-    if (state.tape) renderTape(tape, state.tape);
-    else tape.textContent = '∅';
-    robot.replaceChildren(tape);
+    const chip = document.createElement('span');
+    chip.className = 'robot-tape tape';
+    const face = document.createElement('span');
+    face.className = 'robot-face';
+    face.setAttribute('aria-hidden', 'true');
+    chip.append(face);
+    if (state.tape) {
+      for (const letter of state.tape.slice(0, 4)) {
+        const sym = document.createElement('span');
+        sym.className = 'symbol symbol-' + letter;
+        sym.textContent = letter;
+        chip.append(sym);
+      }
+      if (state.tape.length > 4) {
+        const more = document.createElement('span');
+        more.className = 'robot-more';
+        more.textContent = '+' + (state.tape.length - 4);
+        chip.append(more);
+      }
+    } else {
+      const empty = document.createElement('span');
+      empty.className = 'robot-more';
+      empty.textContent = '∅';
+      chip.append(empty);
+    }
+    robot.replaceChildren(chip);
   }
   renderTape(els.tape, state.tape);
   els.steps.textContent = state.steps + (state.steps === 1 ? ' move' : ' moves');
@@ -467,7 +621,10 @@ function renderRun(move = null, animate = false, skipped = false) {
     detail = 'Writer appended ' + move.symbol + ' and sent the robot ' + heading + '.';
   }
   if (state.status === 'reject') {
-    detail += (detail ? ' ' : '') + (inside ? 'The robot hit a gap.' : 'The robot left the board.');
+    const hitInlet = state.x === level.start.x && state.y === level.start.y;
+    detail += (detail ? ' ' : '') + (hitInlet
+      ? 'The robot ran back into the inlet (the inlet is a one-way entrance, not a belt).'
+      : inside ? 'The robot hit an empty cell (rejected).' : 'The robot left the board (rejected).');
   } else if (state.status !== 'running') {
     detail += (detail ? ' ' : '') + describeOutcome(state) + '.';
   }
@@ -503,7 +660,9 @@ function renderCases() {
     const label = 'Input ' + (sample || 'empty') + ', expected ' + formatExpected(expected) +
       (result ? (result.passed ? ', passed' : ', failed') : '');
     item.setAttribute('aria-label', label);
-    item.title = label;
+    item.dataset.tip = `Sample test #${index + 1}\nInput tape: ${sample || 'empty (∅)'}\nExpected: ${formatExpected(expected)}` +
+      (result ? `\nLast run: ${result.passed ? 'Passed ✓' : 'Failed ×'}` : '') +
+      '\nClick to load this robot at the inlet.';
     item.addEventListener('click', () => selectCase(sample));
     return item;
   }));
@@ -615,6 +774,7 @@ function stepRun() {
 function remember() {
   history.push(board.slice());
   if (history.length > 100) history.shift();
+  redoHistory = [];
 }
 
 function saveBoard() {
@@ -622,6 +782,7 @@ function saveBoard() {
   saveProgress();
   resetRun();
   renderCases();
+  refreshActiveTip();
 }
 
 function applyPart(index, part, group = null) {
@@ -636,6 +797,31 @@ function applyPart(index, part, group = null) {
   if (group) group.changed = true;
   board[index] = part;
   renderCell(index);
+  saveBoard();
+}
+
+function movePart(fromIndex, toIndex) {
+  if (fromIndex === toIndex || !board[fromIndex]) return;
+  const tx = toIndex % level.width;
+  const ty = Math.floor(toIndex / level.width);
+  if (portAt(level, tx, ty)) return;
+  const moving = board[fromIndex];
+  const existing = board[toIndex];
+  if (existing?.kind === moving.kind && existing?.direction === moving.direction &&
+      Boolean(existing?.mirrored) === Boolean(moving.mirrored)) {
+    remember();
+    board[fromIndex] = null;
+    renderCell(fromIndex);
+    setFocus(toIndex);
+    saveBoard();
+    return;
+  }
+  remember();
+  board[toIndex] = moving;
+  board[fromIndex] = null;
+  renderCell(fromIndex);
+  renderCell(toIndex);
+  setFocus(toIndex);
   saveBoard();
 }
 
@@ -656,7 +842,16 @@ function clearBoard() {
 
 function undo() {
   if (history.length === 0) return;
+  redoHistory.push(board.slice());
   board = history.pop();
+  for (const index of board.keys()) renderCell(index);
+  saveBoard();
+}
+
+function redo() {
+  if (redoHistory.length === 0) return;
+  history.push(board.slice());
+  board = redoHistory.pop();
   for (const index of board.keys()) renderCell(index);
   saveBoard();
 }
@@ -683,28 +878,302 @@ function renderTimer() {
   els.elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
+function cellAtPoint(clientX, clientY) {
+  const element = document.elementFromPoint(clientX, clientY)?.closest?.('.cell');
+  if (!element || !boardElement.contains(element)) return null;
+  return Number(element.dataset.index);
+}
+
+function setDropTarget(index) {
+  if (dropTarget === index) return;
+  if (dropTarget !== null && buttons[dropTarget]) buttons[dropTarget].classList.remove('drop-target');
+  dropTarget = index;
+  if (dropTarget !== null && buttons[dropTarget]) buttons[dropTarget].classList.add('drop-target');
+}
+
+function showGhost(kind, angle, flipped, clientX, clientY) {
+  const ghost = els['drag-ghost'];
+  if (ghost.hidden) {
+    ghost.replaceChildren(mark(kind, kind === 'erase' ? 0 : angle, flipped));
+    ghost.hidden = false;
+  }
+  ghost.style.left = clientX + 'px';
+  ghost.style.top = clientY + 'px';
+}
+
+function clearDragVisuals() {
+  if (tileDrag && buttons[tileDrag.startIndex]) {
+    buttons[tileDrag.startIndex].classList.remove('dragging-source');
+  }
+  setDropTarget(null);
+  els['drag-ghost'].hidden = true;
+  els['drag-ghost'].replaceChildren();
+  document.body.classList.remove('is-dragging');
+}
+
+function cancelDrag() {
+  const wasActive = Boolean(drawing || paletteDrag?.active || tileDrag?.active);
+  clearDragVisuals();
+  drawing = null;
+  paletteDrag = null;
+  tileDrag = null;
+  return wasActive;
+}
+
+function startPaletteDrag(event, kind) {
+  if (event.button !== 0 || kind === 'select') return;
+  hideTip();
+  selectTool(kind);
+  paletteDrag = {
+    id: event.pointerId,
+    kind,
+    direction,
+    mirrored: Boolean(readerSymbols[kind] && mirrored),
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+  };
+}
+
+function tipInfo(target) {
+  const host = target?.closest?.('[data-tip]');
+  if (!host || host.hidden) return null;
+  let text = host.dataset.tip;
+  if (!text) return null;
+  if (host.classList.contains('cell') && Number(host.dataset.index) === previousRobot && run) {
+    const moves = run.state.steps + (run.state.steps === 1 ? ' move' : ' moves');
+    text += `\n🤖 Robot here (${moves}) · Tape: ${run.state.tape || 'empty (∅)'}`;
+  }
+  return { host, text };
+}
+
+function positionTip(host) {
+  const tip = els['hover-tip'];
+  const rect = host.getBoundingClientRect();
+  const tipRect = tip.getBoundingClientRect();
+  const margin = 8;
+  let left = rect.left + rect.width / 2 - tipRect.width / 2;
+  left = Math.max(margin, Math.min(window.innerWidth - tipRect.width - margin, left));
+  let top = rect.bottom + 8;
+  if (top + tipRect.height + margin > window.innerHeight && rect.top - tipRect.height - 8 >= margin) {
+    top = rect.top - tipRect.height - 8;
+  }
+  tip.style.left = Math.round(left) + 'px';
+  tip.style.top = Math.round(top) + 'px';
+}
+
+function showTip(host) {
+  if (!host?.isConnected || drawing || paletteDrag?.active || tileDrag?.active) {
+    hideTip();
+    return;
+  }
+  const info = tipInfo(host);
+  if (!info) {
+    hideTip();
+    return;
+  }
+  const tip = els['hover-tip'];
+  tip.textContent = info.text;
+  tip.hidden = false;
+  positionTip(info.host);
+}
+
+function refreshActiveTip() {
+  if (hoverTarget && !els['hover-tip'].hidden) showTip(hoverTarget);
+}
+
+function hideTip() {
+  if (hoverTimer !== null) {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
+  }
+  hoverTarget = null;
+  els['hover-tip'].hidden = true;
+}
+
+document.addEventListener('pointerover', event => {
+  if (event.pointerType === 'touch' || drawing || paletteDrag?.active || tileDrag?.active) return;
+  const info = tipInfo(event.target);
+  if (!info) {
+    hideTip();
+    return;
+  }
+  if (info.host === hoverTarget) return;
+  if (hoverTimer !== null) clearTimeout(hoverTimer);
+  hoverTarget = info.host;
+  if (!els['hover-tip'].hidden) showTip(hoverTarget);
+  else hoverTimer = setTimeout(() => showTip(hoverTarget), 130);
+});
+document.addEventListener('pointerleave', hideTip);
+window.addEventListener('scroll', hideTip, { passive: true });
+
 boardElement.addEventListener('pointerdown', event => {
   const index = eventCell(event);
-  if (index === null || event.pointerType === 'touch' || event.button !== 0) return;
+  if (index === null || event.button !== 0) return;
   event.preventDefault();
+  hideTip();
+  handledPointerClick = true;
   setFocus(index);
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  if (portAt(level, x, y)) return;
+
+  if (board[index] && tool !== 'erase') {
+    tileDrag = {
+      id: event.pointerId,
+      startIndex: index,
+      tile: { ...board[index] },
+      startX: event.clientX,
+      startY: event.clientY,
+      shiftKey: event.shiftKey,
+      active: false,
+    };
+    return;
+  }
   if (event.shiftKey || tool === 'select') return;
-  drawing = { id: event.pointerId, changed: false };
+  drawing = { id: event.pointerId, changed: false, lastIndex: index, beltCells: new Set() };
   paint(index, drawing);
+  if (tool === 'belt' && board[index]?.kind === 'belt') drawing.beltCells.add(index);
 });
-boardElement.addEventListener('pointerover', event => {
-  const index = eventCell(event);
-  if (index === null || event.pointerType === 'touch') return;
-  if (drawing?.id === event.pointerId && (event.buttons & 1)) paint(index, drawing);
+
+window.addEventListener('pointermove', event => {
+  if (paletteDrag?.id === event.pointerId) {
+    const dist = Math.hypot(event.clientX - paletteDrag.startX, event.clientY - paletteDrag.startY);
+    if (!paletteDrag.active && dist > 6) {
+      paletteDrag.active = true;
+      hideTip();
+      document.body.classList.add('is-dragging');
+    }
+    if (paletteDrag.active) {
+      showGhost(paletteDrag.kind, paletteDrag.direction, paletteDrag.mirrored, event.clientX, event.clientY);
+      const idx = cellAtPoint(event.clientX, event.clientY);
+      const valid = idx !== null && !portAt(level, idx % level.width, Math.floor(idx / level.width));
+      setDropTarget(valid ? idx : null);
+    }
+    return;
+  }
+
+  if (tileDrag?.id === event.pointerId) {
+    const dist = Math.hypot(event.clientX - tileDrag.startX, event.clientY - tileDrag.startY);
+    if (!tileDrag.active && dist > 6) {
+      tileDrag.active = true;
+      hideTip();
+      document.body.classList.add('is-dragging');
+      buttons[tileDrag.startIndex].classList.add('dragging-source');
+    }
+    if (tileDrag.active) {
+      showGhost(tileDrag.tile.kind, tileDrag.tile.direction, tileDrag.tile.mirrored, event.clientX, event.clientY);
+      const idx = cellAtPoint(event.clientX, event.clientY);
+      const valid = idx !== null && !portAt(level, idx % level.width, Math.floor(idx / level.width));
+      setDropTarget(valid ? idx : null);
+    }
+    return;
+  }
+
+  if (drawing?.id === event.pointerId) {
+    const nextIndex = cellAtPoint(event.clientX, event.clientY);
+    if (nextIndex === null || nextIndex === drawing.lastIndex) return;
+    const lx = drawing.lastIndex % level.width;
+    const ly = Math.floor(drawing.lastIndex / level.width);
+    const nx = nextIndex % level.width;
+    const ny = Math.floor(nextIndex / level.width);
+    const stepDir = deltas.findIndex(([dx, dy]) => dx === nx - lx && dy === ny - ly);
+    const nextPort = portAt(level, nx, ny);
+
+    if (tool === 'belt' && stepDir >= 0) {
+      if (drawing.beltCells.has(drawing.lastIndex) && board[drawing.lastIndex]?.kind === 'belt' &&
+          (!nextPort || nextPort === level.exit)) {
+        applyPart(drawing.lastIndex, { kind: 'belt', direction: stepDir }, drawing);
+      }
+      if (!nextPort) {
+        direction = stepDir;
+        renderTools();
+        if (!board[nextIndex] || board[nextIndex].kind === 'belt') {
+          applyPart(nextIndex, { kind: 'belt', direction: stepDir }, drawing);
+          if (board[nextIndex]?.kind === 'belt') drawing.beltCells.add(nextIndex);
+        }
+        drawing.lastIndex = nextIndex;
+      }
+      return;
+    }
+
+    if (!nextPort) {
+      if (tool === 'erase' || !board[nextIndex] || board[nextIndex].kind === tool) {
+        paint(nextIndex, drawing);
+        if (tool === 'belt' && board[nextIndex]?.kind === 'belt') drawing.beltCells.add(nextIndex);
+      }
+      drawing.lastIndex = nextIndex;
+    }
+  }
 });
-for (const type of ['pointerup', 'pointercancel', 'blur']) {
-  window.addEventListener(type, () => { drawing = null; });
+
+window.addEventListener('pointerup', event => {
+  setTimeout(() => { handledPointerClick = false; }, 0);
+  if (paletteDrag?.id === event.pointerId) {
+    const drag = paletteDrag;
+    const target = dropTarget;
+    clearDragVisuals();
+    paletteDrag = null;
+    if (drag.active && target !== null) {
+      setFocus(target);
+      const part = drag.kind === 'erase' ? null : { kind: drag.kind, direction: drag.direction };
+      if (part && readerSymbols[drag.kind] && drag.mirrored) part.mirrored = true;
+      applyPart(target, part);
+    }
+    return;
+  }
+
+  if (tileDrag?.id === event.pointerId) {
+    const drag = tileDrag;
+    const target = dropTarget;
+    clearDragVisuals();
+    tileDrag = null;
+    if (drag.active) {
+      if (target !== null && target !== drag.startIndex) movePart(drag.startIndex, target);
+    } else if (!drag.shiftKey && tool !== 'select') {
+      const current = board[drag.startIndex];
+      const wantMirrored = Boolean(readerSymbols[tool] && mirrored);
+      if (current && current.kind === tool && current.direction === direction &&
+          Boolean(current.mirrored) === wantMirrored) {
+        applyPart(drag.startIndex, { ...current, direction: (current.direction + 1) % directions.length });
+      } else {
+        paint(drag.startIndex);
+      }
+    }
+    return;
+  }
+
+  if (drawing?.id === event.pointerId) {
+    drawing = null;
+  }
+});
+
+for (const type of ['pointercancel', 'blur']) {
+  window.addEventListener(type, () => {
+    handledPointerClick = false;
+    cancelDrag();
+    hideTip();
+  });
 }
 boardElement.addEventListener('click', event => {
+  if (handledPointerClick) {
+    handledPointerClick = false;
+    return;
+  }
   const index = eventCell(event);
   if (index === null) return;
   setFocus(index);
-  if (!event.shiftKey) paint(index);
+  if (!event.shiftKey) {
+    const current = board[index];
+    const wantMirrored = Boolean(readerSymbols[tool] && mirrored);
+    if (current && tool !== 'erase' && tool !== 'select' &&
+        current.kind === tool && current.direction === direction &&
+        Boolean(current.mirrored) === wantMirrored) {
+      applyPart(index, { ...current, direction: (current.direction + 1) % directions.length });
+    } else {
+      paint(index);
+    }
+  }
 });
 boardElement.addEventListener('contextmenu', event => {
   const index = eventCell(event);
@@ -735,23 +1204,57 @@ boardElement.addEventListener('keydown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z') {
-    event.preventDefault();
-    undo();
-    return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    const lower = event.key.toLowerCase();
+    if (lower === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (lower === 'y' && !event.shiftKey) {
+      event.preventDefault();
+      redo();
+      return;
+    }
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'Escape') {
+    hideTip();
+    if (cancelDrag()) {
+      event.preventDefault();
+      return;
+    }
+    if (!els['board-export'].hidden) {
+      els['board-export'].hidden = true;
+      return;
+    }
+  }
   const available = availableTools();
   const index = Number(event.key) - 1;
   if (available[index]) selectTool(available[index].kind);
   const key = event.key.toLowerCase();
   if (key === 'r') (event.shiftKey ? els.rotate : els['rotate-tile']).click();
   if (key === 'f') (event.shiftKey ? els['mirror-next'] : els['mirror-tile']).click();
+  if (key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redo();
+    else undo();
+  }
+  if (key === 'u' && !event.shiftKey) {
+    event.preventDefault();
+    undo();
+  }
+  if (key === 'y' && !event.shiftKey) {
+    event.preventDefault();
+    redo();
+  }
 });
 
 els.rotate.addEventListener('click', () => {
   direction = (direction + 1) % directions.length;
   renderTools();
+  refreshActiveTip();
 });
 els['rotate-tile'].addEventListener('click', () => {
   const tile = board[focused];
@@ -765,11 +1268,21 @@ els['mirror-next'].addEventListener('click', () => {
   if (!readerSymbols[tool]) return;
   mirrored = !mirrored;
   renderTools();
+  refreshActiveTip();
 });
 els.run.addEventListener('click', beginRun);
 els.step.addEventListener('click', stepRun);
 els.clear.addEventListener('click', clearBoard);
 els.undo.addEventListener('click', undo);
+els.redo.addEventListener('click', redo);
+els['guide-toggle'].addEventListener('click', () => {
+  setGuideOpen(els['guide-panel'].hidden);
+});
+els['close-guide'].addEventListener('click', () => {
+  progress._guideDismissed = true;
+  saveProgress();
+  setGuideOpen(false);
+});
 els['copy-board'].addEventListener('click', async () => {
   const request = ++copyRequest;
   const expected = level.solve(input);
@@ -853,4 +1366,4 @@ for (const puzzle of contracts) {
   els['challenge-puzzle'].append(option);
 }
 openLevel(route());
-setInterval(renderTimer, 1000);
+setInterval(renderTimer, 1000)?.unref?.();

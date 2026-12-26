@@ -1,0 +1,441 @@
+// Copyright (C) 2026 Florian Loitsch.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+
+class ClassList {
+  constructor(owner) {
+    this.owner = owner;
+    this.set = new Set();
+  }
+  syncFromString(value) {
+    this.set = new Set(String(value || '').split(/\s+/).filter(Boolean));
+  }
+  toString() {
+    return [...this.set].join(' ');
+  }
+  add(...names) {
+    for (const name of names) if (name) this.set.add(name);
+  }
+  remove(...names) {
+    for (const name of names) this.set.delete(name);
+  }
+  toggle(name, force) {
+    const shouldHave = force === undefined ? !this.set.has(name) : Boolean(force);
+    if (shouldHave) this.set.add(name);
+    else this.set.delete(name);
+    return shouldHave;
+  }
+  contains(name) {
+    return this.set.has(name);
+  }
+}
+
+class StyleMap {
+  constructor() {
+    this.props = new Map();
+  }
+  setProperty(name, value) {
+    this.props.set(name, String(value));
+  }
+  getPropertyValue(name) {
+    return this.props.get(name) ?? '';
+  }
+}
+
+class MiniEvent {
+  constructor(type, init = {}) {
+    this.type = type;
+    this.bubbles = Boolean(init.bubbles ?? true);
+    Object.assign(this, init);
+    this.defaultPrevented = false;
+  }
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+}
+
+class MiniElement {
+  constructor(tagName, ownerDocument) {
+    this.tagName = tagName.toUpperCase();
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentElement = null;
+    this.attributes = new Map();
+    this.dataset = {};
+    this.classList = new ClassList(this);
+    this.style = new StyleMap();
+    this.listeners = new Map();
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.value = '';
+    this._text = '';
+    this._rect = { left: 20, top: 20, right: 60, bottom: 60, width: 40, height: 40 };
+  }
+  get id() {
+    return this.attributes.get('id') ?? '';
+  }
+  set id(value) {
+    this.setAttribute('id', value);
+  }
+  get className() {
+    return this.classList.toString();
+  }
+  set className(value) {
+    this.classList.syncFromString(value);
+  }
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this._text + this.children.map(child => child.textContent).join('');
+  }
+  set textContent(value) {
+    this.children = [];
+    this._text = String(value ?? '');
+  }
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === this.ownerDocument.body) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  setAttribute(name, value) {
+    const str = String(value);
+    this.attributes.set(name, str);
+    if (name === 'class') this.classList.syncFromString(str);
+    else if (name === 'hidden') this.hidden = true;
+    else if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      this.dataset[key] = str;
+    }
+  }
+  getAttribute(name) {
+    if (name === 'class') return this.className;
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+    if (name === 'hidden') this.hidden = false;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      const child = typeof node === 'string' ? this.ownerDocument.createTextNode(node) : node;
+      if (child.parentElement) {
+        const idx = child.parentElement.children.indexOf(child);
+        if (idx >= 0) child.parentElement.children.splice(idx, 1);
+      }
+      child.parentElement = this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const child of this.children) child.parentElement = null;
+    this.children = [];
+    this._text = '';
+    this.append(...nodes);
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  matches(selector) {
+    if (selector.includes(',')) return selector.split(',').some(part => this.matches(part.trim()));
+    if (selector.startsWith('.')) {
+      return selector.slice(1).split('.').every(cls => this.classList.contains(cls));
+    }
+    if (selector === '[id]') return Boolean(this.id);
+    if (selector === '[data-tip]') return Boolean(this.dataset.tip);
+    const dataTool = /^\[data-tool="([^"]+)"\]$/.exec(selector);
+    if (dataTool) return this.dataset.tool === dataTool[1];
+    const dataCase = /^\[data-case="([^"]+)"\]$/.exec(selector);
+    if (dataCase) return this.dataset.case === dataCase[1];
+    return this.tagName === selector.toUpperCase();
+  }
+  closest(selector) {
+    let cur = this;
+    while (cur && cur instanceof MiniElement) {
+      if (cur.matches(selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const visit = node => {
+      for (const child of node.children) {
+        if (child instanceof MiniElement) {
+          if (child.matches(selector)) out.push(child);
+          visit(child);
+        }
+      }
+    };
+    visit(this);
+    return out;
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+  addEventListener(type, fn) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  dispatchEvent(event) {
+    event.target ??= this;
+    let cur = this;
+    while (cur) {
+      for (const fn of cur.listeners.get(event.type) ?? []) fn(event);
+      if (!event.bubbles) break;
+      cur = cur.parentElement ?? (cur === this.ownerDocument.body ? this.ownerDocument : null);
+    }
+    return !event.defaultPrevented;
+  }
+  click() {
+    if (this.disabled) return;
+    this.dispatchEvent(new MiniEvent('click', { button: 0, detail: 0 }));
+  }
+  focus() {
+    this.ownerDocument.activeElement = this;
+  }
+  select() {}
+  getBoundingClientRect() {
+    return this._rect;
+  }
+}
+
+function installDom() {
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const storage = new Map();
+  let hitElement = null;
+
+  const doc = {
+    activeElement: null,
+    listeners: new Map(),
+    body: null,
+    createElement(tag) {
+      return new MiniElement(tag, doc);
+    },
+    createTextNode(text) {
+      const span = new MiniElement('#text', doc);
+      span._text = String(text);
+      return span;
+    },
+    querySelectorAll(selector) {
+      return doc.body.querySelectorAll(selector);
+    },
+    querySelector(selector) {
+      return doc.body.querySelector(selector);
+    },
+    getElementById(id) {
+      return doc.querySelectorAll('[id]').find(el => el.id === id) ?? null;
+    },
+    elementFromPoint() {
+      return hitElement;
+    },
+    addEventListener(type, fn) {
+      const list = doc.listeners.get(type) ?? [];
+      list.push(fn);
+      doc.listeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      event.target ??= doc;
+      for (const fn of doc.listeners.get(event.type) ?? []) fn(event);
+      return !event.defaultPrevented;
+    },
+  };
+  doc.body = new MiniElement('body', doc);
+
+  // Parse all elements carrying id / class / data-tip / hidden from index.html so IDs match 1:1.
+  const tagRegex = /<([a-z0-9]+)\b([^>]*)>/gi;
+  for (const match of html.matchAll(tagRegex)) {
+    const [, tag, attrs] = match;
+    const idMatch = /\bid="([^"]+)"/.exec(attrs);
+    const tipMatch = /\bdata-tip="([^"]+)"/.exec(attrs);
+    if (!idMatch && !tipMatch) continue;
+    const el = doc.createElement(tag);
+    if (idMatch) el.id = idMatch[1];
+    const classMatch = /\bclass="([^"]+)"/.exec(attrs);
+    if (classMatch) el.className = classMatch[1];
+    if (tipMatch) el.setAttribute('data-tip', tipMatch[1]);
+    if (/\bhidden\b/.test(attrs)) el.hidden = true;
+    doc.body.append(el);
+  }
+
+  const winListeners = new Map();
+  const win = {
+    innerWidth: 1200,
+    innerHeight: 900,
+    location: { href: 'https://relay-works.floitsch.workers.dev/' },
+    history: {
+      pushState(_state, _title, href) {
+        win.location.href = new URL(href, win.location.href).href;
+      },
+    },
+    addEventListener(type, fn) {
+      const list = winListeners.get(type) ?? [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
+    dispatchEvent(event) {
+      for (const fn of winListeners.get(event.type) ?? []) fn(event);
+    },
+  };
+
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.location = win.location;
+  globalThis.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, val) => storage.set(key, String(val)),
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async () => {} } },
+  });
+
+  return {
+    doc,
+    win,
+    setPointElement(el) { hitElement = el; },
+  };
+}
+
+test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathing, and undo/redo', async () => {
+  const { doc, win, setPointElement } = installDom();
+  const appSource = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+
+  // Audit every static els.xxx / els['xxx'] lookup in app.js against index.html IDs.
+  for (const match of appSource.matchAll(/\bels(?:\.([a-zA-Z0-9_]+)|\[['"]([a-zA-Z0-9_-]+)['"]\])/g)) {
+    const id = match[1] ?? match[2];
+    assert.ok(doc.getElementById(id), `Missing #${id} in index.html`);
+  }
+
+  await import('../app.js');
+
+  const board = doc.getElementById('board');
+  const cells = () => board.querySelectorAll('.cell');
+
+  // 1. Level 1 (Robotoast!) auto-opens tutorial guide, renders 3-walled inlet hatch & robot icon.
+  assert.equal(doc.getElementById('mission-title').textContent, 'Robotoast!');
+  assert.equal(doc.getElementById('guide-panel').hidden, false, 'Guide auto-opens on Level 1');
+  assert.match(doc.getElementById('guide-content').textContent, /spawns a robot/i);
+
+  const inletCell = cells()[2]; // (x=2, y=0) on 5x5 Robotoast
+  assert.ok(inletCell.classList.contains('inlet'));
+  assert.ok(inletCell.querySelector('.inlet-hatch'), 'Inlet uses .inlet-hatch instead of belt arrow');
+  assert.ok(!inletCell.textContent.includes('➜'), 'Inlet no longer displays belt arrow glyph');
+  assert.match(inletCell.dataset.tip, /One-way hatch/);
+
+  const robotFace = board.querySelector('.robot-face');
+  assert.ok(robotFace, 'Robot marker includes visual .robot-face icon');
+
+  // Guide toggle & close buttons work.
+  doc.getElementById('close-guide').click();
+  assert.equal(doc.getElementById('guide-panel').hidden, true);
+  doc.getElementById('guide-toggle').click();
+  assert.equal(doc.getElementById('guide-panel').hidden, false);
+
+  // 2. Smart belt path dragging: drag East from (1,1) -> (2,1) then South -> (2,2) -> (2,3) -> (2,4 Outlet).
+  const idx = (x, y, w = 5) => y * w + x;
+  setPointElement(cells()[idx(1, 1)]);
+  cells()[idx(1, 1)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 1, button: 0, clientX: 50, clientY: 50 }));
+  for (const [x, y] of [[2, 1], [2, 2], [2, 3], [2, 4]]) {
+    setPointElement(cells()[idx(x, y)]);
+    win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 1, clientX: 50 + x * 20, clientY: 50 + y * 20 }));
+  }
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 1, clientX: 90, clientY: 130 }));
+
+  // (1,1) should face East (0deg), while (2,1), (2,2), (2,3) face South (90deg)!
+  assert.equal(cells()[idx(1, 1)].querySelector('.part').style.getPropertyValue('--rotation'), '0deg');
+  assert.equal(cells()[idx(2, 1)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
+  assert.equal(cells()[idx(2, 2)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
+  assert.equal(cells()[idx(2, 3)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
+
+  // Undo single drag stroke with 'Z' shortcut, then Redo with 'Y' shortcut!
+  assert.equal(doc.getElementById('undo').disabled, false);
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'z' }));
+  assert.equal(cells()[idx(2, 1)].querySelector('.part'), null, 'Whole drag stroke undone in one Z press');
+  assert.equal(doc.getElementById('redo').disabled, false);
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'y' }));
+  assert.ok(cells()[idx(2, 1)].querySelector('.part'), 'Stroke restored via Y redo');
+
+  // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, and inlet collision message!
+  const level3Link = doc.getElementById('level-nav').children[2];
+  level3Link.dispatchEvent(new MiniEvent('click', { button: 0 }));
+  assert.equal(doc.getElementById('mission-title').textContent, 'Robolamp!');
+
+  // Rotate next part to face West (start direction on Robolamp is South=1, click rotate once -> West=2).
+  doc.getElementById('rotate').click();
+
+  // Drag B/R reader from Parts palette onto (3, 2) on 7x7 board!
+  const readerTool = doc.getElementById('tools').querySelector('[data-tool="reader"]');
+  assert.ok(readerTool);
+  readerTool.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 2, button: 0, clientX: 300, clientY: 100 }));
+  setPointElement(cells()[idx(3, 2, 7)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 2, clientX: 120, clientY: 120 }));
+  assert.equal(doc.getElementById('drag-ghost').hidden, false, 'Drag ghost appears during palette drag');
+  assert.ok(cells()[idx(3, 2, 7)].classList.contains('drop-target'), 'Target cell highlighted');
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 2, clientX: 120, clientY: 120 }));
+  assert.equal(doc.getElementById('drag-ghost').hidden, true);
+  assert.ok(cells()[idx(3, 2, 7)].querySelector('.part.reader'), 'Reader placed via palette drag-and-drop');
+
+  // Now drag that placed reader on the board from (3, 2) up to (3, 1) (right below Inlet Iv at (3, 0))!
+  cells()[idx(3, 2, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 3, button: 0, clientX: 120, clientY: 120 }));
+  setPointElement(cells()[idx(3, 1, 7)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 3, clientX: 120, clientY: 90 }));
+  assert.ok(cells()[idx(3, 2, 7)].classList.contains('dragging-source'));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 3, clientX: 120, clientY: 90 }));
+  assert.equal(cells()[idx(3, 2, 7)].querySelector('.part'), null, 'Old cell emptied after board drag-move');
+  assert.ok(cells()[idx(3, 1, 7)].querySelector('.part.reader'), 'Reader moved to new cell (3, 1)');
+
+  // Place rest of user's Robolamp vertical column: v at (3,2), Q< at (3,3), v at (3,4), Q< at (3,5).
+  for (const r of [3, 5]) {
+    readerTool.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 4, button: 0, clientX: 300, clientY: 100 }));
+    setPointElement(cells()[idx(3, r, 7)]);
+    win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 4, clientX: 120, clientY: 150 }));
+    win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 4, clientX: 120, clientY: 150 }));
+  }
+  const beltTool = doc.getElementById('tools').querySelector('[data-tool="belt"]');
+  beltTool.click();
+  // Rotate next from West (2) -> North (3) -> East (0) -> South (1).
+  doc.getElementById('rotate').click();
+  doc.getElementById('rotate').click();
+  doc.getElementById('rotate').click();
+  for (const r of [2, 4]) {
+    cells()[idx(3, r, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 5, button: 0, clientX: 120, clientY: 100 }));
+    win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 5, clientX: 120, clientY: 100 }));
+  }
+
+  // Trigger full test verification by stepping through "BBB" (selected sample) or finishing playback:
+  // Step 6 times on "BBB" -> accepts!
+  for (let i = 0; i < 6; i++) doc.getElementById('step').click();
+  assert.match(doc.getElementById('move-detail').textContent, /Accepted/);
+
+  // Select empty sample "" (case index 3), step once, then Run tests so full verification finishes on the first tick!
+  doc.getElementById('cases').children[3].click();
+  doc.getElementById('step').click();
+  doc.getElementById('run').click();
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(doc.getElementById('failure').hidden, false, 'Failing case (starts with R) caught');
+  doc.getElementById('failure').click();
+  // Step twice on the failing R-prefixed input: step 1 enters (3,1) Q<, step 2 sends R north into (3,0) Inlet!
+  doc.getElementById('step').click();
+  doc.getElementById('step').click();
+  assert.match(
+    doc.getElementById('move-detail').textContent,
+    /ran back into the inlet \(the inlet is a one-way entrance, not a belt\)/,
+  );
+
+  // 4. Hover tooltip works instantly on showTip.
+  doc.dispatchEvent(new MiniEvent('pointerover', { target: cells()[idx(3, 1, 7)], pointerType: 'mouse' }));
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.equal(doc.getElementById('hover-tip').hidden, false);
+  assert.match(doc.getElementById('hover-tip').textContent, /Removes leftmost matching symbol/);
+});

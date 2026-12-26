@@ -57,8 +57,8 @@ const definitions = [
   {
     id: 'robotoast',
     title: 'Robotoast!',
-    description: 'ACCEPT: Move robots from the entrance (top) to the exit (bottom)!',
-    hint: 'Select Belt, rotate it to face south, and connect the top inlet straight down to the bottom outlet.',
+    description: 'ACCEPT: Guide every robot from the inlet (top entrance) to the outlet (bottom exit)!',
+    hint: 'Each test spawns a robot carrying a color tape at the top inlet. Drag or click south-facing Belt tiles to connect the inlet straight down to the bottom outlet.',
     tools: BELT_ONLY,
     width: 5, height: 5,
     samples: ['BR', 'B', '', 'RBR'],
@@ -68,8 +68,8 @@ const definitions = [
   {
     id: 'robocoffee',
     title: 'Robocoffee!',
-    description: 'ACCEPT: If a robot’s string starts with blue, accept. Otherwise, reject!',
-    hint: 'Place a south-facing B/R reader below the inlet. Route its blue exit to the outlet and leave red and empty open so they hit a gap.',
+    description: 'ACCEPT: If a robot’s tape starts with blue, guide it to the outlet. Otherwise, reject it!',
+    hint: 'Place a south-facing B/R reader below the inlet. Route its blue exit to the outlet and leave red and empty open so rejected robots run into an empty cell.',
     tools: BR_READ,
     width: 5, height: 5,
     samples: ['BR', 'RB', 'B', ''],
@@ -79,8 +79,8 @@ const definitions = [
   {
     id: 'robolamp',
     title: 'Robolamp!',
-    description: 'ACCEPT: if there are three or more blues!',
-    hint: 'Chain three B/R readers that each count one blue symbol. Loop red branches back into the same reader so reds are ignored.',
+    description: 'ACCEPT: Accept if the robot’s tape has three or more blues!',
+    hint: 'Chain three B/R readers that each count one blue symbol. Loop red branches back into a belt feeding that reader (note: the inlet is a one-way hatch, not a belt).',
     tools: BR_READ,
     width: 7, height: 7,
     samples: ['BBB', 'BRBRB', 'BBR', ''],
@@ -90,8 +90,8 @@ const definitions = [
   {
     id: 'robofish',
     title: 'Robofish!',
-    description: 'ACCEPT: if a robot contains NO red!',
-    hint: 'Loop the blue exit of a reader back to its own entrance. Send the empty exit to the outlet and leave red disconnected.',
+    description: 'ACCEPT: Accept if the robot’s tape contains NO red!',
+    hint: 'Loop the blue exit of a reader back into a belt before that reader. Send the empty exit to the outlet and leave red open so any red symbol rejects.',
     tools: BR_READ,
     width: 5, height: 5,
     samples: ['BBB', '', 'BR', 'R'],
