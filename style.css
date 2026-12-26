@@ -210,10 +210,10 @@ kbd { font: 650 .67rem/1 var(--mono); padding: 2px 4px; border: 1px solid #4b585
   position: relative;
   display: block;
   width: 72%;
-  aspect-ratio: 1;
+  height: 72%;
   border: max(2px, 8cqi) solid currentColor;
-  border-right: 0;
-  border-radius: 32% 0 0 32%;
+  border-right: 1px dashed #4b879288;
+  border-radius: 32% 4px 4px 32%;
   background: #102024;
   transform: rotate(var(--rotation, 0deg));
 }
@@ -282,18 +282,7 @@ kbd { font: 650 .67rem/1 var(--mono); padding: 2px 4px; border: 1px solid #4b585
   font: 700 .66rem/1 var(--mono);
   box-shadow: 0 2px 6px #000b;
 }
-.robot-marker.idle .robot-tape {
-  top: 2px;
-  right: 2px;
-  left: auto;
-  transform: none;
-  min-width: 0;
-  padding: 1px 2px;
-  border-color: #6b874f;
-  background: #101518d8;
-}
-.robot-marker.idle .robot-tape .symbol,
-.robot-marker.idle .robot-tape .robot-more { display: none; }
+.robot-marker.idle { display: none; }
 .robot-tape .symbol { min-width: 13px; height: 15px; font-size: inherit; }
 .robot-more { color: var(--muted); font: 650 .62rem/1 var(--mono); }
 .robot-marker.stopped .robot-tape { border-color: var(--error); }

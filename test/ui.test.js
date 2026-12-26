@@ -523,10 +523,32 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   );
   assert.match(doc.getElementById('watch').textContent, /Watch/, 'Watch stops cleanly when tape finishes');
 
-  // 4. Daily challenge tracks fewest parts (primary) and elapsed time (secondary).
+  // 4. Daily challenge tracks fewest parts (primary) and elapsed time (secondary), and isolates state from Campaign.
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
   assert.equal(doc.getElementById('daily-meta').hidden, false);
   assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
+  assert.equal(cells().length, 99, 'Daily board is 11x9');
+  // Place a tile on Daily, hover cell 45, and trigger a failing Daily test before switching to Campaign!
+  cells()[45].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  cells()[45].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 30, button: 0, clientX: 60, clientY: 60 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 30, clientX: 60, clientY: 60 }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 't' }));
+  assert.equal(doc.getElementById('failure').hidden, false, 'Daily failure active before tab switch');
+
+  // Switch from Daily -> Campaign: title, description, 5x5 board, top-center inlet, and Campaign samples must all match!
+  doc.getElementById('campaign-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  assert.equal(doc.getElementById('mission-title').textContent, 'Robotoast!');
+  assert.match(doc.getElementById('mission-description').textContent, /inlet \(top entrance\)/);
+  assert.equal(cells().length, 25, 'Campaign Level 1 board is 5x5');
+  assert.ok(cells()[2].classList.contains('inlet'), 'Inlet is at top-center (2, 0)');
+  assert.equal(doc.getElementById('cases').children.length, 4, 'Only the 4 Campaign samples are shown');
+  assert.match(doc.getElementById('cases').children[0].textContent, /Accept/);
+  assert.equal(doc.getElementById('failure').hidden, true, 'Daily failure cleared on switch');
+
+  // Switch back to Daily: the earlier tile placed at cell 45 is still preserved in Daily!
+  doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  assert.equal(cells().length, 99);
+  assert.ok(cells()[45].querySelector('.part'), 'Daily board state preserved independently');
 
   // 5. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
   const firstCell = cells()[0];

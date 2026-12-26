@@ -189,6 +189,14 @@ function followLink(event, href) {
 function openLevel(puzzle) {
   stopPlayback();
   copyRequest++;
+  hideTip();
+  hoveredCell = null;
+  previewCell = null;
+  cancelDrag(false);
+  verification = null;
+  failure = null;
+  previousRobot = null;
+
   level = puzzle;
   progress[level.id] ??= {};
   if (level.date && !Number.isFinite(progress[level.id].startedAt)) {
@@ -196,10 +204,6 @@ function openLevel(puzzle) {
     saveProgress();
   }
 
-  cancelDrag();
-  hideTip();
-  hoveredCell = null;
-  previewCell = null;
   board = readBoard(level, progress[level.id].board);
   history = [];
   redoHistory = [];
@@ -211,7 +215,6 @@ function openLevel(puzzle) {
   const focusX = Math.min(level.width - 1, Math.max(0, level.start.x + dx));
   const focusY = Math.min(level.height - 1, Math.max(0, level.start.y + dy));
   focused = cellIndex(level, focusX, focusY);
-  previousRobot = null;
   const isCampaign = campaign.includes(level);
   const isWorkshop = workshop.includes(level);
   const isContract = contracts.includes(level);
@@ -1050,14 +1053,14 @@ function clearDragVisuals() {
   document.body.classList.remove('is-dragging');
 }
 
-function cancelDrag() {
+function cancelDrag(refreshPreview = true) {
   const wasActive = Boolean(drawing || erasing || paletteDrag?.active || tileDrag?.active);
   clearDragVisuals();
   drawing = null;
   erasing = null;
   paletteDrag = null;
   tileDrag = null;
-  updatePreview();
+  if (refreshPreview) updatePreview();
   return wasActive;
 }
 
