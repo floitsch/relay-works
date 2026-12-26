@@ -363,16 +363,20 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.match(doc.getElementById('selected-cell').textContent, /Inlet \(one-way hatch/);
   assert.equal(doc.getElementById('hover-tip').hidden, true, 'No floating tooltip over board');
 
-  // Hovering an empty cell shows translucent placement ghost & R/WASD orient it directly!
+  // Hovering an empty cell shows translucent placement ghost + live cursor badge, and R/WASD orient both!
   const emptyCell = cells()[7]; // (2, 1)
-  emptyCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  emptyCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse', clientX: 80, clientY: 80 }));
   assert.ok(emptyCell.querySelector('.part.ghost-preview'), 'Hovering empty cell shows placement ghost');
+  assert.equal(doc.getElementById('cursor-badge').hidden, false, 'Cursor badge visible over board');
+  assert.match(doc.getElementById('cursor-badge').textContent, /\+ Belt ↓/);
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'd' })); // D = East (0deg)
   assert.equal(emptyCell.querySelector('.part.ghost-preview').style.getPropertyValue('--rotation'), '0deg');
+  assert.match(doc.getElementById('cursor-badge').textContent, /\+ Belt →/);
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'r' })); // R = clockwise -> South (90deg)
   assert.equal(emptyCell.querySelector('.part.ghost-preview').style.getPropertyValue('--rotation'), '90deg');
   board.dispatchEvent(new MiniEvent('pointerleave', { bubbles: false }));
   assert.equal(emptyCell.querySelector('.part.ghost-preview'), null, 'Ghost cleared on pointerleave');
+  assert.equal(doc.getElementById('cursor-badge').hidden, true, 'Cursor badge hidden on pointerleave');
 
   const robotFace = board.querySelector('.robot-face');
   assert.ok(robotFace, 'Robot marker includes visual .robot-face icon');
@@ -550,7 +554,68 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells().length, 99);
   assert.ok(cells()[45].querySelector('.part'), 'Daily board state preserved independently');
 
-  // 5. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
+  // 5. Safe click-to-select (no overwrite), gap-free fast belt swipe, pipette (Q), and box-select copy + mirror stamp!
+  doc.getElementById('campaign-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  doc.getElementById('level-nav').children[6].dispatchEvent(new MiniEvent('click', { button: 0 })); // Level 7 Robobears (11x9)
+  assert.equal(doc.getElementById('mission-title').textContent, 'Robobears!');
+
+  // Fast belt swipe jumping 3 cells in a single move: (1, 2) -> (4, 2) fills (2, 2) and (3, 2) gap-free!
+  setPointElement(cells()[idx(1, 2, 11)]);
+  cells()[idx(1, 2, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 40, button: 0, clientX: 40, clientY: 80 }));
+  setPointElement(cells()[idx(4, 2, 11)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 40, clientX: 160, clientY: 80 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 40, clientX: 160, clientY: 80 }));
+  for (const x of [1, 2, 3, 4]) {
+    assert.ok(cells()[idx(x, 2, 11)].querySelector('.part.belt'), `Gap-free swipe filled (${x}, 2)`);
+    assert.equal(cells()[idx(x, 2, 11)].querySelector('.part.belt').style.getPropertyValue('--rotation'), '0deg');
+  }
+
+  // Place a South-facing reader at (2, 3), switch back to Belt, and click that reader -> MUST SELECT (NOT overwrite)!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '2' })); // B/R reader
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 's' })); // South
+  cells()[idx(2, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 41, button: 0, clientX: 80, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 41, clientX: 80, clientY: 120 }));
+  assert.ok(cells()[idx(2, 3, 11)].querySelector('.part.reader'));
+
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
+  cells()[idx(2, 3, 11)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse', clientX: 80, clientY: 120 }));
+  assert.match(doc.getElementById('cursor-badge').textContent, /Select/, 'Cursor badge warns clicking a different tile selects it');
+  cells()[idx(2, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 42, button: 0, clientX: 80, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 42, clientX: 80, clientY: 120 }));
+  assert.ok(cells()[idx(2, 3, 11)].querySelector('.part.reader'), 'Clicking reader with Belt selected did NOT overwrite it');
+  // Because it switched to Select mode with that reader focused, pressing F immediately flips/mirrors it!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'f' }));
+  assert.equal(doc.getElementById('mirror-tile').getAttribute('aria-pressed'), 'true', 'F flipped selected reader');
+
+  // Pipette (Q) over that mirrored reader picks up reader + South + mirrored!
+  cells()[idx(2, 3, 11)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse', clientX: 80, clientY: 120 }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'q' }));
+  assert.equal(doc.getElementById('mirror-next').getAttribute('aria-pressed'), 'true', 'Q pipette copied mirrored state');
+
+  // Box-select (Shift+Drag) the 2x2 area (1,2)..(2,3) containing East belts & mirrored South reader, copy, flip horizontally, and stamp!
+  setPointElement(cells()[idx(1, 2, 11)]);
+  cells()[idx(1, 2, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 43, button: 0, shiftKey: true, clientX: 40, clientY: 80 }));
+  setPointElement(cells()[idx(2, 3, 11)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 43, clientX: 80, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 43, clientX: 80, clientY: 120 }));
+  assert.ok(cells()[idx(1, 2, 11)].classList.contains('in-selection'));
+  assert.ok(cells()[idx(2, 3, 11)].classList.contains('in-selection'));
+
+  // Ctrl+C enters Stamp mode, F mirrors the entire 2x2 blueprint horizontally, click at (8, 3) stamps the mirror image!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'c', ctrlKey: true }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'f' }));
+  // Stamp centered at (8, 3) -> originX = 8 - floor(2/2) = 7, originY = 3 - floor(2/2) = 2 -> covers (7..8, 2..3).
+  // Original (2,3) was dx=1, dy=1 (mirrored South reader) -> flipped dx=0, dy=1 => (7, 3) unmirrored South reader!
+  // Original (1,2) & (2,2) were East belts -> flipped West belts (180deg) at (7, 2) & (8, 2)!
+  cells()[idx(8, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 44, button: 0, clientX: 320, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 44, clientX: 320, clientY: 120 }));
+  assert.ok(cells()[idx(7, 3, 11)].querySelector('.part.reader'), 'Mirrored reader stamped at (7, 3)');
+  assert.equal(cells()[idx(7, 2, 11)].querySelector('.part.belt').style.getPropertyValue('--rotation'), '180deg',
+    'East belts horizontally mirrored to West belts (180deg)');
+  // Esc exits Stamp mode cleanly.
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'Escape' }));
+
+  // 6. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
   const firstCell = cells()[0];
   firstCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
   assert.equal(doc.getElementById('hover-tip').hidden, true, 'Board hover never opens floating tooltip');

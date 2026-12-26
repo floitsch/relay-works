@@ -90,8 +90,12 @@
         </div>
         <div class="selection-actions">
           <span id="selected-cell"></span>
-          <button type="button" class="quiet-button" id="rotate-tile" data-tip="Rotate the selected tile on the board 90° clockwise (or click the tile with its tool active)">Rotate tile</button>
-          <button type="button" class="quiet-button" id="mirror-tile" data-tip="Swap the two color exits on the selected reader (or press F in Select mode)" hidden>Mirror tile</button>
+          <div class="selection-buttons">
+            <button type="button" class="action-pill" id="rotate-tile" data-tip="Rotate selected tile or area 90° clockwise (R in Select mode)">↻ Rotate</button>
+            <button type="button" class="action-pill" id="mirror-tile" data-tip="Flip/mirror selected reader or area horizontally (F in Select mode)" hidden>⇄ Flip</button>
+            <button type="button" class="action-pill" id="copy-selection" data-tip="Copy selected tile(s) into a stamp to duplicate elsewhere (Ctrl/Cmd + C, or C in Select mode)">⧉ Copy</button>
+            <button type="button" class="action-pill" id="delete-selection" data-tip="Erase all selected tile(s) (Delete or Backspace)">× Delete</button>
+          </div>
         </div>
         <div class="runtime">
           <div class="runtime-info" data-tip="The color tape currently carried by the robot. Readers inspect & remove from the LEFT; writers append to the RIGHT.">
@@ -120,7 +124,7 @@
             <summary>Building tips &amp; shortcuts</summary>
             <p>Each test spawns a <strong>robot</strong> carrying a colored <strong>tape</strong> at the <strong>Inlet</strong> (one-way spawn hatch — running back into it rejects). Guide valid robots to the <strong>Outlet</strong>; stepping onto an empty cell or off the board rejects.</p>
             <p>A <strong>reader</strong> removes the leftmost matching symbol to pick one of three exits (unmatched or empty tapes go straight). A <strong>writer</strong> appends a symbol to the right end of the tape.</p>
-            <p><strong>Controls:</strong> Press <kbd>R</kbd> (rotate), <kbd>F</kbd> (mirror), or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to orient the next part without touching existing tiles (in <strong>Select</strong> mode they edit the selected tile). Click an existing tile with the same tool to cycle all 4 rotations, drag <strong>Belt</strong> to draw paths, drag any <strong>Reader/Writer</strong> to move it, and <strong>right-click drag</strong> to erase. <kbd>T</kbd> runs all tests, <kbd>Space</kbd> watches, <kbd>Z</kbd>/<kbd>Y</kbd> undo/redo.</p>
+            <p><strong>Controls:</strong> The cursor pill shows what clicking does next. Left-click empty cells to place, click the same part to rotate all 4 ways, or click a different part to select it without overwriting (drag from Parts to replace; right-click drag erases). Drag <strong>Belt</strong> to draw paths. Press <kbd>Esc</kbd> for <strong>Select</strong> mode or <kbd>Shift</kbd>+drag to box-select an area, then drag to move or <kbd>Ctrl+C</kbd>/<kbd>⧉ Copy</kbd> to stamp duplicates (<kbd>R</kbd> rotates, <kbd>F</kbd> mirrors the whole block!). <kbd>Q</kbd> or middle-click picks up any hovered tile. <kbd>T</kbd> tests, <kbd>Space</kbd> watches, <kbd>Z</kbd>/<kbd>Y</kbd> undo/redo.</p>
           </details>
         </section>
 
@@ -164,6 +168,7 @@
     </div>
   </main>
   <div id="hover-tip" class="hover-tip" role="tooltip" hidden></div>
+  <div id="cursor-badge" class="cursor-badge" aria-hidden="true" hidden></div>
   <div id="drag-ghost" class="drag-ghost" aria-hidden="true" hidden></div>
 </body>
 </html>
