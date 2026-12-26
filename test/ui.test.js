@@ -628,14 +628,14 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells()[idx(7, 3, 11)].querySelector('.part.reader').style.getPropertyValue('--rotation'), '180deg',
     'Re-clicking an already-selected reader rotates it in place');
 
-  // 5c. Shift+Click overwrites an underlying tile cleanly (while holding Shift updates cursor badge)!
+  // 5c. Ctrl+Click overwrites an underlying tile cleanly (while holding Ctrl updates cursor badge, and Shift stays box-select)!
   doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
-  doc.dispatchEvent(new MiniEvent('keydown', { key: 'Shift' }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'Control' }));
   assert.match(doc.getElementById('cursor-badge').textContent, /Overwrite/);
-  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 47, button: 0, shiftKey: true, clientX: 280, clientY: 120 }));
+  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 47, button: 0, ctrlKey: true, clientX: 280, clientY: 120 }));
   win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 47, clientX: 280, clientY: 120 }));
-  doc.dispatchEvent(new MiniEvent('keyup', { key: 'Shift' }));
-  assert.ok(cells()[idx(7, 3, 11)].querySelector('.part.belt'), 'Shift+Click overwrote reader with belt');
+  doc.dispatchEvent(new MiniEvent('keyup', { key: 'Control' }));
+  assert.ok(cells()[idx(7, 3, 11)].querySelector('.part.belt'), 'Ctrl+Click overwrote reader with belt');
 
   // 5d. Click-and-aim for Writers & Readers: drag left aims West without creating duplicates!
   doc.getElementById('level-nav').children[7].dispatchEvent(new MiniEvent('click', { button: 0 })); // Level 8 RC Cars (7x7, has writers)

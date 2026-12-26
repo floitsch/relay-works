@@ -63,6 +63,7 @@ let tileDrag = null;
 let dropTarget = null;
 let lastPointerPos = null;
 let shiftHeld = false;
+let overwriteHeld = false;
 let handledPointerClick = false;
 let handledContextErase = false;
 let hoverTarget = null;
@@ -1365,12 +1366,13 @@ function updatePreview() {
     }
     return;
   }
+  if (shiftHeld) return;
   if (!existing) {
     const ghost = mark(tool, direction, Boolean(readerSymbols[tool] && mirrored));
     ghost.classList.add('ghost-preview');
     buttons[hoveredCell].append(ghost);
     previewCells.push({ index: hoveredCell, ghost });
-  } else if (shiftHeld) {
+  } else if (overwriteHeld) {
     buttons[hoveredCell].classList.add('action-replace');
     previewCells.push({ index: hoveredCell, className: 'action-replace' });
     const ghost = mark(tool, direction, Boolean(readerSymbols[tool] && mirrored));
@@ -1460,17 +1462,20 @@ function updateCursorBadge() {
           text = existing ? '□ Select · drag move' : '□ Drag to box-select';
           tone = 'is-select';
         }
+      } else if (shiftHeld) {
+        text = '□ Drag to box-select';
+        tone = 'is-select';
       } else if (!existing) {
         const flip = readerSymbols[tool] && mirrored ? ' ⇄' : '';
         text = `+ ${shortPartName(tool)} ${arrows[direction]}${flip}`;
-      } else if (shiftHeld) {
+      } else if (overwriteHeld) {
         text = `⇄ Overwrite (${shortPartName(tool)})`;
         tone = 'is-replace';
       } else if (existing.kind === tool) {
         text = '↻ Rotate';
         tone = 'is-rotate';
       } else {
-        text = '□ Select (Shift+click overwrites)';
+        text = '□ Select (Ctrl+click overwrites)';
         tone = 'is-select';
       }
     }
@@ -1754,7 +1759,7 @@ function advanceBeltStroke(nx, ny) {
     if (!nextPort) {
       direction = stepDir;
       renderTools();
-      if (!board[nextIndex] || board[nextIndex].kind === 'belt') {
+      if (drawing.overwrite || !board[nextIndex] || board[nextIndex].kind === 'belt') {
         applyPart(nextIndex, { kind: 'belt', direction: stepDir }, drawing);
         if (board[nextIndex]?.kind === 'belt') drawing.beltCells.add(nextIndex);
       }
@@ -1818,7 +1823,6 @@ boardElement.addEventListener('pointerdown', event => {
 
   if (event.shiftKey) {
     setFocus(index);
-    const canOverwrite = tool !== 'select' && tool !== 'erase' && !portAt(level, x, y);
     marquee = {
       id: event.pointerId,
       anchorX: x,
@@ -1826,7 +1830,6 @@ boardElement.addEventListener('pointerdown', event => {
       curX: x,
       curY: y,
       active: false,
-      overwriteIndex: canOverwrite ? index : null,
     };
     return;
   }
@@ -1876,6 +1879,7 @@ boardElement.addEventListener('pointerdown', event => {
   if (portAt(level, x, y)) return;
 
   const existing = board[index];
+  const forceOverwrite = Boolean(event.ctrlKey || event.metaKey);
   if (tool === 'erase') {
     drawing = {
       id: event.pointerId,
@@ -1884,13 +1888,14 @@ boardElement.addEventListener('pointerdown', event => {
       lastIndex: index,
       moved: false,
       deferredStart: false,
+      overwrite: false,
       beltCells: new Set(),
     };
     paint(index, drawing);
     return;
   }
 
-  if (existing && tool === 'belt' && existing.kind === 'belt') {
+  if (existing && !forceOverwrite && tool === 'belt' && existing.kind === 'belt') {
     drawing = {
       id: event.pointerId,
       changed: false,
@@ -1898,12 +1903,13 @@ boardElement.addEventListener('pointerdown', event => {
       lastIndex: index,
       moved: false,
       deferredStart: true,
+      overwrite: false,
       beltCells: new Set([index]),
     };
     return;
   }
 
-  if (existing) {
+  if (existing && !forceOverwrite) {
     tileDrag = {
       id: event.pointerId,
       startIndex: index,
@@ -1938,6 +1944,7 @@ boardElement.addEventListener('pointerdown', event => {
     lastIndex: index,
     moved: false,
     deferredStart: false,
+    overwrite: forceOverwrite,
     beltCells: new Set(),
   };
   paint(index, drawing);
@@ -2097,11 +2104,7 @@ window.addEventListener('pointerup', event => {
     marquee = null;
     if (!finished.active) {
       clearSelection();
-      const targetIdx = cellIndex(level, finished.anchorX, finished.anchorY);
-      setFocus(targetIdx);
-      if (finished.overwriteIndex !== null) {
-        paint(finished.overwriteIndex);
-      }
+      setFocus(cellIndex(level, finished.anchorX, finished.anchorY));
     }
     updatePreview();
     updateCursorBadge();
@@ -2213,6 +2216,7 @@ for (const type of ['pointercancel', 'blur']) {
     handledPointerClick = false;
     handledContextErase = false;
     shiftHeld = false;
+    overwriteHeld = false;
     cancelDrag();
     hideTip();
     hideCursorBadge();
@@ -2221,6 +2225,10 @@ for (const type of ['pointercancel', 'blur']) {
 document.addEventListener('keyup', event => {
   if (event.key === 'Shift' && shiftHeld) {
     shiftHeld = false;
+    updatePreview();
+    updateCursorBadge();
+  } else if ((event.key === 'Control' || event.key === 'Meta') && overwriteHeld) {
+    overwriteHeld = false;
     updatePreview();
     updateCursorBadge();
   }
@@ -2282,6 +2290,10 @@ boardElement.addEventListener('keydown', event => {
 document.addEventListener('keydown', event => {
   if (event.key === 'Shift' && !shiftHeld) {
     shiftHeld = true;
+    updatePreview();
+    updateCursorBadge();
+  } else if ((event.key === 'Control' || event.key === 'Meta') && !overwriteHeld) {
+    overwriteHeld = true;
     updatePreview();
     updateCursorBadge();
   }
