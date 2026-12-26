@@ -331,7 +331,23 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.ok(inletCell.classList.contains('inlet'));
   assert.ok(inletCell.querySelector('.inlet-hatch'), 'Inlet uses .inlet-hatch instead of belt arrow');
   assert.ok(!inletCell.textContent.includes('➜'), 'Inlet no longer displays belt arrow glyph');
-  assert.match(inletCell.dataset.tip, /One-way hatch/);
+  assert.equal(inletCell.dataset.tip, undefined, 'Board cells do not spawn floating popups');
+
+  // Hovering Inlet updates the fixed inspector bar without spawning a floating popup.
+  inletCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  assert.match(doc.getElementById('selected-cell').textContent, /Inlet \(one-way hatch/);
+  assert.equal(doc.getElementById('hover-tip').hidden, true, 'No floating tooltip over board');
+
+  // Hovering an empty cell shows translucent placement ghost & R/WASD orient it directly!
+  const emptyCell = cells()[7]; // (2, 1)
+  emptyCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  assert.ok(emptyCell.querySelector('.part.ghost-preview'), 'Hovering empty cell shows placement ghost');
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'd' })); // D = East (0deg)
+  assert.equal(emptyCell.querySelector('.part.ghost-preview').style.getPropertyValue('--rotation'), '0deg');
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'r' })); // R = clockwise -> South (90deg)
+  assert.equal(emptyCell.querySelector('.part.ghost-preview').style.getPropertyValue('--rotation'), '90deg');
+  board.dispatchEvent(new MiniEvent('pointerleave', { bubbles: false }));
+  assert.equal(emptyCell.querySelector('.part.ghost-preview'), null, 'Ghost cleared on pointerleave');
 
   const robotFace = board.querySelector('.robot-face');
   assert.ok(robotFace, 'Robot marker includes visual .robot-face icon');
@@ -358,7 +374,20 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells()[idx(2, 2)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
   assert.equal(cells()[idx(2, 3)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
 
-  // Undo single drag stroke with 'Z' shortcut, then Redo with 'Y' shortcut!
+  // Right-click drag erases multiple belts in one undoable stroke!
+  setPointElement(cells()[idx(2, 2)]);
+  cells()[idx(2, 2)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 8, button: 2, clientX: 90, clientY: 90 }));
+  setPointElement(cells()[idx(2, 3)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 8, clientX: 90, clientY: 110 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 8, clientX: 90, clientY: 110 }));
+  assert.equal(cells()[idx(2, 2)].querySelector('.part'), null, 'Right-click drag erased (2,2)');
+  assert.equal(cells()[idx(2, 3)].querySelector('.part'), null, 'Right-click drag erased (2,3)');
+  // Undo restores both erased belts in a single Z press!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'z' }));
+  assert.ok(cells()[idx(2, 2)].querySelector('.part'));
+  assert.ok(cells()[idx(2, 3)].querySelector('.part'));
+
+  // Undo the initial belt drag stroke with 'Z' shortcut, then Redo with 'Y' shortcut!
   assert.equal(doc.getElementById('undo').disabled, false);
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'z' }));
   assert.equal(cells()[idx(2, 1)].querySelector('.part'), null, 'Whole drag stroke undone in one Z press');
@@ -366,7 +395,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'y' }));
   assert.ok(cells()[idx(2, 1)].querySelector('.part'), 'Stroke restored via Y redo');
 
-  // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, and inlet collision message!
+  // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, instant speed, and inlet collision message!
   const level3Link = doc.getElementById('level-nav').children[2];
   level3Link.dispatchEvent(new MiniEvent('click', { button: 0 }));
   assert.equal(doc.getElementById('mission-title').textContent, 'Robolamp!');
@@ -386,7 +415,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(doc.getElementById('drag-ghost').hidden, true);
   assert.ok(cells()[idx(3, 2, 7)].querySelector('.part.reader'), 'Reader placed via palette drag-and-drop');
 
-  // Now drag that placed reader on the board from (3, 2) up to (3, 1) (right below Inlet Iv at (3, 0))!
+  // Drag that placed reader on the board from (3, 2) up to (3, 1) (right below Inlet Iv at (3, 0))!
   cells()[idx(3, 2, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 3, button: 0, clientX: 120, clientY: 120 }));
   setPointElement(cells()[idx(3, 1, 7)]);
   win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 3, clientX: 120, clientY: 90 }));
@@ -404,28 +433,26 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   }
   const beltTool = doc.getElementById('tools').querySelector('[data-tool="belt"]');
   beltTool.click();
-  // Rotate next from West (2) -> North (3) -> East (0) -> South (1).
-  doc.getElementById('rotate').click();
-  doc.getElementById('rotate').click();
-  doc.getElementById('rotate').click();
+  // Press S to face South directly!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 's' }));
   for (const r of [2, 4]) {
     cells()[idx(3, r, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 5, button: 0, clientX: 120, clientY: 100 }));
     win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 5, clientX: 120, clientY: 100 }));
   }
 
-  // Trigger full test verification by stepping through "BBB" (selected sample) or finishing playback:
-  // Step 6 times on "BBB" -> accepts!
-  for (let i = 0; i < 6; i++) doc.getElementById('step').click();
-  assert.match(doc.getElementById('move-detail').textContent, /Accepted/);
+  // Cycle speed to instant (⚡) and press Space to run tests immediately!
+  assert.equal(doc.getElementById('speed').textContent, '1×');
+  doc.getElementById('speed').click();
+  assert.equal(doc.getElementById('speed').textContent, '4×');
+  doc.getElementById('speed').click();
+  assert.equal(doc.getElementById('speed').textContent, '⚡');
+  doc.dispatchEvent(new MiniEvent('keydown', { key: ' ' }));
 
-  // Select empty sample "" (case index 3), step once, then Run tests so full verification finishes on the first tick!
-  doc.getElementById('cases').children[3].click();
-  doc.getElementById('step').click();
-  doc.getElementById('run').click();
-  await new Promise(resolve => setTimeout(resolve, 350));
-  assert.equal(doc.getElementById('failure').hidden, false, 'Failing case (starts with R) caught');
+  // Inline failure summary shows the exact failing case & reason immediately!
+  assert.equal(doc.getElementById('failure').hidden, false, 'Failing case (starts with R) caught instantly');
+  assert.match(doc.getElementById('result').textContent, /ran back into inlet/);
+
   doc.getElementById('failure').click();
-  // Step twice on the failing R-prefixed input: step 1 enters (3,1) Q<, step 2 sends R north into (3,0) Inlet!
   doc.getElementById('step').click();
   doc.getElementById('step').click();
   assert.match(
@@ -433,9 +460,13 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
     /ran back into the inlet \(the inlet is a one-way entrance, not a belt\)/,
   );
 
-  // 4. Hover tooltip works instantly on showTip.
-  doc.dispatchEvent(new MiniEvent('pointerover', { target: cells()[idx(3, 1, 7)], pointerType: 'mouse' }));
-  await new Promise(resolve => setTimeout(resolve, 160));
-  assert.equal(doc.getElementById('hover-tip').hidden, false);
-  assert.match(doc.getElementById('hover-tip').textContent, /Removes leftmost matching symbol/);
+  // 4. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
+  cells()[idx(3, 1, 7)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  assert.match(doc.getElementById('selected-cell').textContent, /B\/R reader/);
+  assert.equal(doc.getElementById('hover-tip').hidden, true, 'Board hover never opens floating tooltip');
+
+  doc.dispatchEvent(new MiniEvent('pointerover', { target: doc.getElementById('undo'), pointerType: 'mouse' }));
+  await new Promise(resolve => setTimeout(resolve, 460));
+  assert.equal(doc.getElementById('hover-tip').hidden, false, 'Non-board toolbar pill shows floating tooltip');
+  assert.match(doc.getElementById('hover-tip').textContent, /Undo last board change/);
 });

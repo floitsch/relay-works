@@ -100,12 +100,12 @@ const solutions = {
   robobears: [
     '>  >  >  v  .  Iv .  v  <  <  <',
     '^  .  .  v  <  Qv >  v  .  .  ^',
-    '^  v  <  qv ^  .  ^  qv >  v  ^',
-    '^  v  <  v  .  .  .  v  >  v  ^',
-    '^  Qv ^  v  .  .  .  v  ^  Qv ^',
-    '.  .  .  v  .  .  .  v  .  .  .',
-    '.  .  .  v  .  .  .  v  .  .  .',
-    '.  .  .  v  .  .  .  v  .  .  .',
+    '^  v  <  qv ^  v  ^  qv >  v  ^',
+    '^  v  <  v  .  v  .  v  >  v  ^',
+    '^  Qv ^  v  .  v  .  v  ^  Qv ^',
+    '.  .  .  v  .  v  .  v  .  .  .',
+    '.  .  .  v  .  v  .  v  .  .  .',
+    '.  .  .  v  .  v  .  v  .  .  .',
     '.  .  .  >  >  O  <  <  .  .  .',
   ],
   'rc-cars': [

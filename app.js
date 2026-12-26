@@ -30,8 +30,15 @@ const toolByKind = Object.fromEntries(tools.map(tool => [tool.kind, tool]));
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 const autoGuideLevels = new Set(['robotoast', 'robocoffee', 'robolamp', 'rc-cars', 'robocars', 'officers']);
+const speeds = [
+  { label: '1×', ms: 160, maxAnim: 50 },
+  { label: '4×', ms: 45, maxAnim: 120 },
+  { label: '⚡', ms: 0, maxAnim: 0 },
+];
+const wasdDirections = { w: 3, d: 0, s: 1, a: 2 };
 
 let progress = loadProgress();
+let speedIndex = Number.isInteger(progress._speed) && speeds[progress._speed] ? progress._speed : 0;
 let level;
 let board;
 let history = [];
@@ -41,12 +48,16 @@ let direction = 0;
 let mirrored = false;
 let buttons = [];
 let focused = 0;
+let hoveredCell = null;
+let previewCell = null;
 let previousRobot = null;
 let drawing = null;
+let erasing = null;
 let paletteDrag = null;
 let tileDrag = null;
 let dropTarget = null;
 let handledPointerClick = false;
+let handledContextErase = false;
 let hoverTarget = null;
 let hoverTimer = null;
 let input;
@@ -176,6 +187,8 @@ function openLevel(puzzle) {
 
   cancelDrag();
   hideTip();
+  hoveredCell = null;
+  previewCell = null;
   board = readBoard(level, progress[level.id].board);
   history = [];
   redoHistory = [];
@@ -373,6 +386,7 @@ function buildBoard() {
 
 function renderCell(index) {
   const cell = buttons[index];
+  if (index === previewCell) previewCell = null;
   const x = index % level.width;
   const y = Math.floor(index / level.width);
   const port = portAt(level, x, y);
@@ -394,38 +408,18 @@ function renderCell(index) {
     cell.classList.add(isInlet ? 'inlet' : 'outlet');
     const portName = isInlet ? 'Inlet (entrance)' : 'Outlet (exit)';
     cell.setAttribute('aria-label', portName + ', row ' + (y + 1) + ', column ' + (x + 1));
-    cell.dataset.tip = isInlet
-      ? `Inlet (row ${y + 1}, col ${x + 1})\nRobots spawn here carrying an input tape and move ${directions[level.start.direction]}.\nOne-way hatch — running back into the inlet rejects the robot.`
-      : `Outlet (row ${y + 1}, col ${x + 1})\nReaching this cell accepts the robot${typeof level.solve(level.samples[0]) === 'boolean' ? '.' : ' and delivers its current tape.'}`;
     cell.append(icon);
   } else {
     cell.classList.toggle('has-part', Boolean(tile));
     let label = tile ? toolByKind[tile.kind].label + ', ' + directions[tile.direction] : 'Empty';
-    let tip;
-    if (!tile) {
-      tip = `Empty cell (row ${y + 1}, col ${x + 1})\nClick or drag to place parts. Stepping onto an empty cell rejects the robot.`;
-    } else if (readerSymbols[tile.kind]) {
-      const exits = readerExits(tile.kind, tile.direction, tile.mirrored);
-      label = toolByKind[tile.kind].label + '. ' + exits
+    if (readerSymbols[tile?.kind]) {
+      label = toolByKind[tile.kind].label + '. ' + readerExits(tile.kind, tile.direction, tile.mirrored)
         .map(({ label: sym, exit }) => sym + ' goes ' + directions[exit]).join(', ');
-      tip = `${toolByKind[tile.kind].label} (row ${y + 1}, col ${x + 1})\n` +
-        'Removes leftmost matching symbol:\n' +
-        exits.map(({ label: sym, exit }) => `• ${sym} ${arrows[exit]} ${directions[exit]}`).join('\n') +
-        '\nDrag to move · R rotates · F mirrors · Right-click erases';
-    } else if (tile.kind.startsWith('write')) {
-      const sym = tile.kind.slice(-1);
-      tip = `${toolByKind[tile.kind].label} facing ${directions[tile.direction]} (row ${y + 1}, col ${x + 1})\n` +
-        `Appends ${sym} to the RIGHT end of the tape, then moves ${directions[tile.direction]}.\n` +
-        'Drag to move · R rotates · Right-click erases';
-    } else {
-      tip = `Belt facing ${directions[tile.direction]} (row ${y + 1}, col ${x + 1})\n` +
-        `Moves the robot 1 cell ${directions[tile.direction]} without changing its tape.\n` +
-        'Drag to move · Click or R to rotate · Right-click erases';
     }
-    cell.dataset.tip = tip;
     cell.setAttribute('aria-label', label + ', row ' + (y + 1) + ', column ' + (x + 1));
     if (tile) cell.append(mark(tile.kind, tile.direction, tile.mirrored));
   }
+  if (index === hoveredCell) updatePreview();
 }
 
 function renderTools() {
@@ -504,6 +498,39 @@ function selectTool(kind) {
   if (tool === kind) return;
   tool = kind;
   updateToolDetails();
+  updatePreview();
+}
+
+function cellSummary(index) {
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  const port = portAt(level, x, y);
+  const tile = board[index];
+  let summary;
+  if (port) {
+    summary = port === level.start
+      ? `Inlet (one-way hatch, launches ${directions[level.start.direction]})`
+      : 'Outlet (accepts robot)';
+  } else if (!tile) {
+    summary = 'Empty (rejects robot)';
+  } else if (readerSymbols[tile.kind]) {
+    const exits = readerExits(tile.kind, tile.direction, tile.mirrored)
+      .map(({ label, exit }) => `${label} ${arrows[exit]}`).join(' · ');
+    summary = `${toolByKind[tile.kind].label} (${exits})`;
+  } else if (tile.kind.startsWith('write')) {
+    summary = `${toolByKind[tile.kind].label} ${arrows[tile.direction]} (appends ${tile.kind.slice(-1)})`;
+  } else {
+    summary = `Belt ${arrows[tile.direction]} ${directions[tile.direction]}`;
+  }
+  const robotNote = index === previousRobot && run
+    ? ` · 🤖 ${run.state.tape || '∅'}`
+    : '';
+  return `Row ${y + 1}, col ${x + 1} · ${summary}${robotNote}`;
+}
+
+function updateInspector() {
+  const inspectIndex = hoveredCell ?? focused;
+  els['selected-cell'].textContent = cellSummary(inspectIndex);
 }
 
 function renderControls() {
@@ -514,13 +541,9 @@ function renderControls() {
   els.redo.disabled = redoHistory.length === 0;
   els.clear.disabled = parts === 0;
   els.run.textContent = playback !== null ? 'Ⅱ Pause' : '▶ Run tests';
+  els.speed.textContent = speeds[speedIndex].label;
+  updateInspector();
   const tile = board[focused];
-  const x = focused % level.width;
-  const y = Math.floor(focused / level.width);
-  const port = portAt(level, x, y);
-  const label = tile ? toolByKind[tile.kind].label + ' facing ' + directions[tile.direction]
-    : port ? (port === level.start ? 'Inlet' : 'Outlet') : 'Empty';
-  els['selected-cell'].textContent = 'Row ' + (y + 1) + ', col ' + (x + 1) + ' · ' + label;
   els['rotate-tile'].disabled = !tile;
   els['mirror-tile'].hidden = !readerSymbols[tile?.kind];
   els['mirror-tile'].setAttribute('aria-pressed', String(Boolean(tile?.mirrored)));
@@ -575,6 +598,7 @@ function renderRun(move = null, animate = false, skipped = false) {
     robot.style.setProperty('--robot-y', Math.floor(previousRobot / level.width));
   }
   robot.classList.toggle('moving', animate);
+  robot.classList.toggle('idle', state.steps === 0 && state.status === 'running');
   robot.classList.toggle('stopped', state.status !== 'running' && state.status !== 'accept');
   robot.hidden = previousRobot === null;
   if (!robot.hidden) {
@@ -713,6 +737,18 @@ function describeOutcome(state) {
   return 'Run exceeded the simulation limit';
 }
 
+function describeFailureReason(actual) {
+  if (actual.status === 'reject') {
+    if (actual.x === level.start.x && actual.y === level.start.y) return 'ran back into inlet';
+    return 'rejected';
+  }
+  if (actual.status === 'accept') {
+    return typeof level.solve(input) === 'boolean' ? 'accepted' : 'delivered ' + (actual.tape || 'empty');
+  }
+  if (actual.status === 'loop') return 'looped';
+  return 'hit step limit';
+}
+
 function completeTests() {
   stopPlayback();
   verification = verify(level, board);
@@ -728,7 +764,12 @@ function completeTests() {
     renderTimer();
   } else {
     const count = verification.results.filter(result => result.passed).length;
-    setResult(count + ' of ' + verification.results.length + ' cases passed.', 'failed');
+    const sampleName = failure.input ? JSON.stringify(failure.input) : 'empty tape';
+    const reason = describeFailureReason(failure.actual);
+    setResult(
+      `${count} of ${verification.results.length} passed · Failed on ${sampleName}: ${reason} (expected ${formatExpected(failure.expected)}).`,
+      'failed',
+    );
     els.next.hidden = true;
   }
   els.failure.hidden = !failure;
@@ -747,16 +788,23 @@ function beginRun() {
     run = startRun(level, board, input);
     renderRun();
   }
+  const speed = speeds[speedIndex];
+  if (speed.ms === 0) {
+    run.finish();
+    renderRun(null, false, false);
+    completeTests();
+    return;
+  }
   setResult('Running selected tape…');
   playback = setInterval(() => {
-    if (run.state.steps >= 50) {
+    if (run.state.steps >= speed.maxAnim) {
       run.finish();
       renderRun(null, false, true);
     } else {
       renderRun(run.step(), true);
     }
     if (run.state.status !== 'running') completeTests();
-  }, 280);
+  }, speed.ms);
   renderControls();
 }
 
@@ -800,12 +848,11 @@ function applyPart(index, part, group = null) {
   saveBoard();
 }
 
-function movePart(fromIndex, toIndex) {
-  if (fromIndex === toIndex || !board[fromIndex]) return;
+function movePart(fromIndex, toIndex, moving = board[fromIndex]) {
+  if (fromIndex === toIndex || !board[fromIndex] || !moving) return;
   const tx = toIndex % level.width;
   const ty = Math.floor(toIndex / level.width);
   if (portAt(level, tx, ty)) return;
-  const moving = board[fromIndex];
   const existing = board[toIndex];
   if (existing?.kind === moving.kind && existing?.direction === moving.direction &&
       Boolean(existing?.mirrored) === Boolean(moving.mirrored)) {
@@ -891,14 +938,41 @@ function setDropTarget(index) {
   if (dropTarget !== null && buttons[dropTarget]) buttons[dropTarget].classList.add('drop-target');
 }
 
-function showGhost(kind, angle, flipped, clientX, clientY) {
+function clearPreview() {
+  if (previewCell !== null && buttons[previewCell]) {
+    const ghost = buttons[previewCell].querySelector('.ghost-preview');
+    if (ghost) {
+      const idx = buttons[previewCell].children ? buttons[previewCell].children.indexOf(ghost) : -1;
+      if (ghost.remove) ghost.remove();
+      else if (idx >= 0) buttons[previewCell].children.splice(idx, 1);
+    }
+  }
+  previewCell = null;
+}
+
+function updatePreview() {
+  clearPreview();
+  if (hoveredCell === null || drawing || erasing || paletteDrag?.active || tileDrag?.active) return;
+  if (tool === 'erase' || tool === 'select') return;
+  const x = hoveredCell % level.width;
+  const y = Math.floor(hoveredCell / level.width);
+  if (portAt(level, x, y) || board[hoveredCell]) return;
+  const preview = mark(tool, direction, Boolean(readerSymbols[tool] && mirrored));
+  preview.classList.add('ghost-preview');
+  buttons[hoveredCell].append(preview);
+  previewCell = hoveredCell;
+}
+
+function showGhost(kind, angle, flipped, clientX, clientY, rebuild = false) {
   const ghost = els['drag-ghost'];
-  if (ghost.hidden) {
+  if (ghost.hidden || rebuild) {
     ghost.replaceChildren(mark(kind, kind === 'erase' ? 0 : angle, flipped));
     ghost.hidden = false;
   }
-  ghost.style.left = clientX + 'px';
-  ghost.style.top = clientY + 'px';
+  if (clientX !== undefined && clientY !== undefined) {
+    ghost.style.left = clientX + 'px';
+    ghost.style.top = clientY + 'px';
+  }
 }
 
 function clearDragVisuals() {
@@ -912,12 +986,106 @@ function clearDragVisuals() {
 }
 
 function cancelDrag() {
-  const wasActive = Boolean(drawing || paletteDrag?.active || tileDrag?.active);
+  const wasActive = Boolean(drawing || erasing || paletteDrag?.active || tileDrag?.active);
   clearDragVisuals();
   drawing = null;
+  erasing = null;
   paletteDrag = null;
   tileDrag = null;
+  updatePreview();
   return wasActive;
+}
+
+function activeTileIndex() {
+  if (hoveredCell !== null) return board[hoveredCell] ? hoveredCell : null;
+  if (document.activeElement === buttons[focused] && board[focused] &&
+      (tool === 'select' || board[focused].kind === tool)) {
+    return focused;
+  }
+  return null;
+}
+
+function rotateAction(forceNext = false) {
+  if (paletteDrag?.active) {
+    paletteDrag.direction = (paletteDrag.direction + 1) % directions.length;
+    direction = paletteDrag.direction;
+    showGhost(paletteDrag.kind, paletteDrag.direction, paletteDrag.mirrored, undefined, undefined, true);
+    renderTools();
+    return;
+  }
+  if (tileDrag?.active) {
+    tileDrag.tile.direction = (tileDrag.tile.direction + 1) % directions.length;
+    showGhost(tileDrag.tile.kind, tileDrag.tile.direction, tileDrag.tile.mirrored, undefined, undefined, true);
+    return;
+  }
+  if (!forceNext) {
+    const target = activeTileIndex();
+    if (target !== null) {
+      const tile = board[target];
+      applyPart(target, { ...tile, direction: (tile.direction + 1) % directions.length });
+      updateInspector();
+      return;
+    }
+  }
+  if (tool === 'erase' || tool === 'select') return;
+  direction = (direction + 1) % directions.length;
+  renderTools();
+  updatePreview();
+  refreshActiveTip();
+}
+
+function mirrorAction(forceNext = false) {
+  if (paletteDrag?.active) {
+    if (!readerSymbols[paletteDrag.kind]) return;
+    paletteDrag.mirrored = !paletteDrag.mirrored;
+    mirrored = paletteDrag.mirrored;
+    showGhost(paletteDrag.kind, paletteDrag.direction, paletteDrag.mirrored, undefined, undefined, true);
+    renderTools();
+    return;
+  }
+  if (tileDrag?.active) {
+    if (!readerSymbols[tileDrag.tile.kind]) return;
+    tileDrag.tile.mirrored = !tileDrag.tile.mirrored;
+    showGhost(tileDrag.tile.kind, tileDrag.tile.direction, tileDrag.tile.mirrored, undefined, undefined, true);
+    return;
+  }
+  if (!forceNext) {
+    const target = activeTileIndex();
+    if (target !== null && readerSymbols[board[target]?.kind]) {
+      const tile = board[target];
+      applyPart(target, { ...tile, mirrored: !tile.mirrored });
+      updateInspector();
+      return;
+    }
+  }
+  if (!readerSymbols[tool]) return;
+  mirrored = !mirrored;
+  renderTools();
+  updatePreview();
+  refreshActiveTip();
+}
+
+function orientAction(newDirection) {
+  if (paletteDrag?.active) {
+    paletteDrag.direction = newDirection;
+    direction = newDirection;
+    showGhost(paletteDrag.kind, paletteDrag.direction, paletteDrag.mirrored, undefined, undefined, true);
+    renderTools();
+    return;
+  }
+  if (tileDrag?.active) {
+    tileDrag.tile.direction = newDirection;
+    showGhost(tileDrag.tile.kind, tileDrag.tile.direction, tileDrag.tile.mirrored, undefined, undefined, true);
+    return;
+  }
+  const target = activeTileIndex();
+  if (target !== null) {
+    applyPart(target, { ...board[target], direction: newDirection });
+    updateInspector();
+  }
+  direction = newDirection;
+  renderTools();
+  updatePreview();
 }
 
 function startPaletteDrag(event, kind) {
@@ -937,14 +1105,9 @@ function startPaletteDrag(event, kind) {
 
 function tipInfo(target) {
   const host = target?.closest?.('[data-tip]');
-  if (!host || host.hidden) return null;
-  let text = host.dataset.tip;
-  if (!text) return null;
-  if (host.classList.contains('cell') && Number(host.dataset.index) === previousRobot && run) {
-    const moves = run.state.steps + (run.state.steps === 1 ? ' move' : ' moves');
-    text += `\n🤖 Robot here (${moves}) · Tape: ${run.state.tape || 'empty (∅)'}`;
-  }
-  return { host, text };
+  if (!host || host.hidden || boardElement.contains(host)) return null;
+  const text = host.dataset.tip;
+  return text ? { host, text } : null;
 }
 
 function positionTip(host) {
@@ -963,7 +1126,7 @@ function positionTip(host) {
 }
 
 function showTip(host) {
-  if (!host?.isConnected || drawing || paletteDrag?.active || tileDrag?.active) {
+  if (!host?.isConnected || drawing || erasing || paletteDrag?.active || tileDrag?.active) {
     hideTip();
     return;
   }
@@ -992,7 +1155,7 @@ function hideTip() {
 }
 
 document.addEventListener('pointerover', event => {
-  if (event.pointerType === 'touch' || drawing || paletteDrag?.active || tileDrag?.active) return;
+  if (event.pointerType === 'touch' || drawing || erasing || paletteDrag?.active || tileDrag?.active) return;
   const info = tipInfo(event.target);
   if (!info) {
     hideTip();
@@ -1002,27 +1165,67 @@ document.addEventListener('pointerover', event => {
   if (hoverTimer !== null) clearTimeout(hoverTimer);
   hoverTarget = info.host;
   if (!els['hover-tip'].hidden) showTip(hoverTarget);
-  else hoverTimer = setTimeout(() => showTip(hoverTarget), 130);
+  else hoverTimer = setTimeout(() => showTip(hoverTarget), 420);
 });
 document.addEventListener('pointerleave', hideTip);
 window.addEventListener('scroll', hideTip, { passive: true });
 
+boardElement.addEventListener('pointerover', event => {
+  if (event.pointerType === 'touch') return;
+  const index = eventCell(event);
+  if (index === null || index === hoveredCell) return;
+  hoveredCell = index;
+  updateInspector();
+  updatePreview();
+});
+boardElement.addEventListener('pointerleave', () => {
+  if (hoveredCell === null) return;
+  hoveredCell = null;
+  clearPreview();
+  updateInspector();
+});
+
 boardElement.addEventListener('pointerdown', event => {
   const index = eventCell(event);
-  if (index === null || event.button !== 0) return;
+  if (index === null) return;
+  if (event.button === 2) {
+    event.preventDefault();
+    hideTip();
+    clearPreview();
+    handledContextErase = true;
+    setFocus(index);
+    erasing = { id: event.pointerId, changed: false, lastIndex: index };
+    applyPart(index, null, erasing);
+    return;
+  }
+  if (event.button !== 0) return;
   event.preventDefault();
   hideTip();
+  clearPreview();
   handledPointerClick = true;
   setFocus(index);
   const x = index % level.width;
   const y = Math.floor(index / level.width);
   if (portAt(level, x, y)) return;
 
-  if (board[index] && tool !== 'erase') {
+  const existing = board[index];
+  if (existing && tool === 'belt' && existing.kind === 'belt' && !event.shiftKey) {
+    drawing = {
+      id: event.pointerId,
+      changed: false,
+      startIndex: index,
+      lastIndex: index,
+      moved: false,
+      deferredStart: true,
+      beltCells: new Set([index]),
+    };
+    return;
+  }
+  if (existing && tool !== 'erase') {
     tileDrag = {
       id: event.pointerId,
       startIndex: index,
-      tile: { ...board[index] },
+      tile: { ...existing },
       startX: event.clientX,
       startY: event.clientY,
       shiftKey: event.shiftKey,
@@ -1031,17 +1234,34 @@ boardElement.addEventListener('pointerdown', event => {
     return;
   }
   if (event.shiftKey || tool === 'select') return;
-  drawing = { id: event.pointerId, changed: false, lastIndex: index, beltCells: new Set() };
+  drawing = {
+    id: event.pointerId,
+    changed: false,
+    startIndex: index,
+    lastIndex: index,
+    moved: false,
+    deferredStart: false,
+    beltCells: new Set(),
+  };
   paint(index, drawing);
   if (tool === 'belt' && board[index]?.kind === 'belt') drawing.beltCells.add(index);
 });
 
 window.addEventListener('pointermove', event => {
+  if (erasing?.id === event.pointerId) {
+    const nextIndex = cellAtPoint(event.clientX, event.clientY);
+    if (nextIndex === null || nextIndex === erasing.lastIndex) return;
+    erasing.lastIndex = nextIndex;
+    applyPart(nextIndex, null, erasing);
+    return;
+  }
+
   if (paletteDrag?.id === event.pointerId) {
     const dist = Math.hypot(event.clientX - paletteDrag.startX, event.clientY - paletteDrag.startY);
     if (!paletteDrag.active && dist > 6) {
       paletteDrag.active = true;
       hideTip();
+      clearPreview();
       document.body.classList.add('is-dragging');
     }
     if (paletteDrag.active) {
@@ -1058,6 +1278,7 @@ window.addEventListener('pointermove', event => {
     if (!tileDrag.active && dist > 6) {
       tileDrag.active = true;
       hideTip();
+      clearPreview();
       document.body.classList.add('is-dragging');
       buttons[tileDrag.startIndex].classList.add('dragging-source');
     }
@@ -1073,6 +1294,7 @@ window.addEventListener('pointermove', event => {
   if (drawing?.id === event.pointerId) {
     const nextIndex = cellAtPoint(event.clientX, event.clientY);
     if (nextIndex === null || nextIndex === drawing.lastIndex) return;
+    drawing.moved = true;
     const lx = drawing.lastIndex % level.width;
     const ly = Math.floor(drawing.lastIndex / level.width);
     const nx = nextIndex % level.width;
@@ -1108,7 +1330,17 @@ window.addEventListener('pointermove', event => {
 });
 
 window.addEventListener('pointerup', event => {
-  setTimeout(() => { handledPointerClick = false; }, 0);
+  setTimeout(() => {
+    handledPointerClick = false;
+    handledContextErase = false;
+  }, 0);
+
+  if (erasing?.id === event.pointerId) {
+    erasing = null;
+    updatePreview();
+    return;
+  }
+
   if (paletteDrag?.id === event.pointerId) {
     const drag = paletteDrag;
     const target = dropTarget;
@@ -1120,6 +1352,7 @@ window.addEventListener('pointerup', event => {
       if (part && readerSymbols[drag.kind] && drag.mirrored) part.mirrored = true;
       applyPart(target, part);
     }
+    updatePreview();
     return;
   }
 
@@ -1129,7 +1362,13 @@ window.addEventListener('pointerup', event => {
     clearDragVisuals();
     tileDrag = null;
     if (drag.active) {
-      if (target !== null && target !== drag.startIndex) movePart(drag.startIndex, target);
+      if (target !== null) {
+        if (target !== drag.startIndex) {
+          movePart(drag.startIndex, target, drag.tile);
+        } else {
+          applyPart(drag.startIndex, drag.tile);
+        }
+      }
     } else if (!drag.shiftKey && tool !== 'select') {
       const current = board[drag.startIndex];
       const wantMirrored = Boolean(readerSymbols[tool] && mirrored);
@@ -1140,17 +1379,29 @@ window.addEventListener('pointerup', event => {
         paint(drag.startIndex);
       }
     }
+    updatePreview();
     return;
   }
 
   if (drawing?.id === event.pointerId) {
+    const finished = drawing;
     drawing = null;
+    if (finished.deferredStart && !finished.moved) {
+      const current = board[finished.startIndex];
+      if (current && current.kind === 'belt') {
+        const nextDir = current.direction === direction
+          ? (current.direction + 1) % directions.length : direction;
+        applyPart(finished.startIndex, { kind: 'belt', direction: nextDir });
+      }
+    }
+    updatePreview();
   }
 });
 
 for (const type of ['pointercancel', 'blur']) {
   window.addEventListener(type, () => {
     handledPointerClick = false;
+    handledContextErase = false;
     cancelDrag();
     hideTip();
   });
@@ -1179,6 +1430,7 @@ boardElement.addEventListener('contextmenu', event => {
   const index = eventCell(event);
   if (index === null) return;
   event.preventDefault();
+  if (handledContextErase) return;
   setFocus(index);
   applyPart(index, null);
 });
@@ -1219,6 +1471,11 @@ document.addEventListener('keydown', event => {
     }
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === ' ' && !event.target?.closest?.('a, button:not(.cell)')) {
+    event.preventDefault();
+    beginRun();
+    return;
+  }
   if (event.key === 'Escape') {
     hideTip();
     if (cancelDrag()) {
@@ -1234,28 +1491,29 @@ document.addEventListener('keydown', event => {
   const index = Number(event.key) - 1;
   if (available[index]) selectTool(available[index].kind);
   const key = event.key.toLowerCase();
-  if (key === 'r') (event.shiftKey ? els.rotate : els['rotate-tile']).click();
-  if (key === 'f') (event.shiftKey ? els['mirror-next'] : els['mirror-tile']).click();
-  if (key === 'z') {
+  if (key === 'r') {
+    event.preventDefault();
+    rotateAction(event.shiftKey);
+  } else if (key === 'f') {
+    event.preventDefault();
+    mirrorAction(event.shiftKey);
+  } else if (!event.shiftKey && Object.hasOwn(wasdDirections, key)) {
+    event.preventDefault();
+    orientAction(wasdDirections[key]);
+  } else if (key === 'z') {
     event.preventDefault();
     if (event.shiftKey) redo();
     else undo();
-  }
-  if (key === 'u' && !event.shiftKey) {
+  } else if (key === 'u' && !event.shiftKey) {
     event.preventDefault();
     undo();
-  }
-  if (key === 'y' && !event.shiftKey) {
+  } else if (key === 'y' && !event.shiftKey) {
     event.preventDefault();
     redo();
   }
 });
 
-els.rotate.addEventListener('click', () => {
-  direction = (direction + 1) % directions.length;
-  renderTools();
-  refreshActiveTip();
-});
+els.rotate.addEventListener('click', () => rotateAction(true));
 els['rotate-tile'].addEventListener('click', () => {
   const tile = board[focused];
   if (tile) applyPart(focused, { ...tile, direction: (tile.direction + 1) % directions.length });
@@ -1264,14 +1522,15 @@ els['mirror-tile'].addEventListener('click', () => {
   const tile = board[focused];
   if (readerSymbols[tile?.kind]) applyPart(focused, { ...tile, mirrored: !tile.mirrored });
 });
-els['mirror-next'].addEventListener('click', () => {
-  if (!readerSymbols[tool]) return;
-  mirrored = !mirrored;
-  renderTools();
-  refreshActiveTip();
-});
+els['mirror-next'].addEventListener('click', () => mirrorAction(true));
 els.run.addEventListener('click', beginRun);
 els.step.addEventListener('click', stepRun);
+els.speed.addEventListener('click', () => {
+  speedIndex = (speedIndex + 1) % speeds.length;
+  progress._speed = speedIndex;
+  saveProgress();
+  renderControls();
+});
 els.clear.addEventListener('click', clearBoard);
 els.undo.addEventListener('click', undo);
 els.redo.addEventListener('click', redo);

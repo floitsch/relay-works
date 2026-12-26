@@ -123,13 +123,13 @@ const definitions = [
   {
     id: 'robobears',
     title: 'Robobears!',
-    description: 'ACCEPT: Strings that begin and end with the same color!',
-    hint: 'Branch once on the first symbol to remember the starting color, then track the most recently read color on each side.',
+    description: 'ACCEPT: Strings that begin and end with the same color! (Empty tape accepted.)',
+    hint: 'Branch once on the first symbol to remember the starting color (sending empty straight to the outlet), then track the most recently read color on each side.',
     tools: BR_READ,
     width: 11, height: 9,
-    samples: ['BRB', 'RBR', 'B', 'BR', ''],
+    samples: ['BRB', 'RBR', 'B', '', 'BR'],
     cases: standardCases,
-    solve: tape => tape.length > 0 && tape[0] === tape.at(-1),
+    solve: tape => tape.length === 0 || tape[0] === tape.at(-1),
   },
   {
     id: 'rc-cars',
