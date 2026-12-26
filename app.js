@@ -54,6 +54,7 @@ let hoveredCell = null;
 let previewCells = [];
 let previousRobot = null;
 let drawing = null;
+let aiming = null;
 let erasing = null;
 let marquee = null;
 let blockDrag = null;
@@ -61,6 +62,7 @@ let paletteDrag = null;
 let tileDrag = null;
 let dropTarget = null;
 let lastPointerPos = null;
+let shiftHeld = false;
 let handledPointerClick = false;
 let handledContextErase = false;
 let hoverTarget = null;
@@ -1293,7 +1295,17 @@ function clearPreview() {
   previewCells = [];
 }
 
-function renderBlueprintPreview(originX, originY, bp) {
+function canPlaceBlueprint(originX, originY, bp) {
+  for (const { dx, dy, tile } of bp.items) {
+    const tx = originX + dx;
+    const ty = originY + dy;
+    if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) return false;
+    if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) return false;
+  }
+  return bp.items.length > 0;
+}
+
+function renderBlueprintPreview(originX, originY, bp, sourceSet = null) {
   for (const { dx, dy, tile } of bp.items) {
     const tx = originX + dx;
     const ty = originY + dy;
@@ -1305,6 +1317,10 @@ function renderBlueprintPreview(originX, originY, bp) {
       cell.classList.add('stamp-blocked');
       previewCells.push({ index: tIdx, className: 'stamp-blocked' });
     } else {
+      if (board[tIdx] && (!sourceSet || !sourceSet.has(tIdx))) {
+        cell.classList.add('action-replace');
+        previewCells.push({ index: tIdx, className: 'action-replace' });
+      }
       const ghost = mark(tile.kind, tile.direction, tile.mirrored);
       ghost.classList.add('ghost-preview');
       cell.append(ghost);
@@ -1315,11 +1331,11 @@ function renderBlueprintPreview(originX, originY, bp) {
 
 function updatePreview() {
   clearPreview();
-  if (hoveredCell === null || marquee?.active || drawing || erasing || paletteDrag?.active || tileDrag?.active) return;
+  if (hoveredCell === null || marquee?.active || drawing || aiming || erasing || paletteDrag?.active || tileDrag?.active) return;
   if (blockDrag?.active) {
     const hx = hoveredCell % level.width;
     const hy = Math.floor(hoveredCell / level.width);
-    renderBlueprintPreview(hx - blockDrag.anchorDx, hy - blockDrag.anchorDy, blockDrag.bp);
+    renderBlueprintPreview(hx - blockDrag.anchorDx, hy - blockDrag.anchorDy, blockDrag.bp, blockDrag.sourceSet);
     return;
   }
   if (stampActive && clipboard) {
@@ -1339,13 +1355,24 @@ function updatePreview() {
     return;
   }
   if (tool === 'select') {
-    if (existing && !isCellSelected(hoveredCell)) {
-      buttons[hoveredCell].classList.add('action-select');
-      previewCells.push({ index: hoveredCell, className: 'action-select' });
+    if (existing) {
+      const alreadySingle = !selection && hoveredCell === focused;
+      const cls = alreadySingle ? 'action-rotate' : (!isCellSelected(hoveredCell) ? 'action-select' : '');
+      if (cls) {
+        buttons[hoveredCell].classList.add(cls);
+        previewCells.push({ index: hoveredCell, className: cls });
+      }
     }
     return;
   }
   if (!existing) {
+    const ghost = mark(tool, direction, Boolean(readerSymbols[tool] && mirrored));
+    ghost.classList.add('ghost-preview');
+    buttons[hoveredCell].append(ghost);
+    previewCells.push({ index: hoveredCell, ghost });
+  } else if (shiftHeld) {
+    buttons[hoveredCell].classList.add('action-replace');
+    previewCells.push({ index: hoveredCell, className: 'action-replace' });
     const ghost = mark(tool, direction, Boolean(readerSymbols[tool] && mirrored));
     ghost.classList.add('ghost-preview');
     buttons[hoveredCell].append(ghost);
@@ -1382,6 +1409,9 @@ function updateCursorBadge() {
   if (erasing) {
     text = '× Erasing';
     tone = 'is-erase';
+  } else if (aiming) {
+    text = `Aim ${arrows[direction]} ${directions[direction]}`;
+    tone = 'is-rotate';
   } else if (paletteDrag?.active) {
     if (dropTarget !== null && board[dropTarget]) {
       text = '⇄ Replace';
@@ -1394,8 +1424,13 @@ function updateCursorBadge() {
     text = '✥ Move · R↻' + (readerSymbols[tileDrag.tile.kind] ? ' F⇄' : '');
     tone = 'is-select';
   } else if (blockDrag?.active) {
-    text = `✥ Move (${blockDrag.bp.items.length}) · R↻ F⇄`;
-    tone = 'is-select';
+    const blocked = hoveredCell !== null && !canPlaceBlueprint(
+      (hoveredCell % level.width) - blockDrag.anchorDx,
+      Math.floor(hoveredCell / level.width) - blockDrag.anchorDy,
+      blockDrag.bp,
+    );
+    text = blocked ? '× Blocked (port/edge)' : `✥ Move (${blockDrag.bp.items.length}) · R↻ F⇄`;
+    tone = blocked ? 'is-erase' : 'is-select';
   } else if (marquee?.active) {
     const w = Math.abs(marquee.curX - marquee.anchorX) + 1;
     const h = Math.abs(marquee.curY - marquee.anchorY) + 1;
@@ -1414,9 +1449,13 @@ function updateCursorBadge() {
         text = existing ? '× Erase' : '× Eraser';
         tone = 'is-erase';
       } else if (tool === 'select') {
-        if (isCellSelected(hoveredCell) && selectedTileIndices().length > 0) {
+        if (isCellSelected(hoveredCell) && selectedTileIndices().length > 0 &&
+            selection && (selection.x2 > selection.x1 || selection.y2 > selection.y1)) {
           text = '✥ Drag to move';
           tone = 'is-select';
+        } else if (existing && !selection && hoveredCell === focused) {
+          text = '↻ Rotate · drag move';
+          tone = 'is-rotate';
         } else {
           text = existing ? '□ Select · drag move' : '□ Drag to box-select';
           tone = 'is-select';
@@ -1424,11 +1463,14 @@ function updateCursorBadge() {
       } else if (!existing) {
         const flip = readerSymbols[tool] && mirrored ? ' ⇄' : '';
         text = `+ ${shortPartName(tool)} ${arrows[direction]}${flip}`;
+      } else if (shiftHeld) {
+        text = `⇄ Overwrite (${shortPartName(tool)})`;
+        tone = 'is-replace';
       } else if (existing.kind === tool) {
         text = '↻ Rotate';
         tone = 'is-rotate';
       } else {
-        text = '□ Select';
+        text = '□ Select (Shift+click overwrites)';
         tone = 'is-select';
       }
     }
@@ -1473,9 +1515,10 @@ function clearDragVisuals() {
 }
 
 function cancelDrag(refreshPreview = true) {
-  const wasActive = Boolean(drawing || erasing || marquee?.active || blockDrag?.active || paletteDrag?.active || tileDrag?.active);
+  const wasActive = Boolean(drawing || aiming || erasing || marquee?.active || blockDrag?.active || paletteDrag?.active || tileDrag?.active);
   clearDragVisuals();
   drawing = null;
+  aiming = null;
   erasing = null;
   marquee = null;
   blockDrag = null;
@@ -1775,7 +1818,16 @@ boardElement.addEventListener('pointerdown', event => {
 
   if (event.shiftKey) {
     setFocus(index);
-    marquee = { id: event.pointerId, anchorX: x, anchorY: y, curX: x, curY: y, active: false };
+    const canOverwrite = tool !== 'select' && tool !== 'erase' && !portAt(level, x, y);
+    marquee = {
+      id: event.pointerId,
+      anchorX: x,
+      anchorY: y,
+      curX: x,
+      curY: y,
+      active: false,
+      overwriteIndex: canOverwrite ? index : null,
+    };
     return;
   }
 
@@ -1783,12 +1835,14 @@ boardElement.addEventListener('pointerdown', event => {
     if (isCellSelected(index) && selectedTileIndices().length > 0 &&
         selection && (selection.x2 > selection.x1 || selection.y2 > selection.y1)) {
       const bp = blueprintFromSelection();
+      const sourceIndices = selectedTileIndices();
       blockDrag = {
         id: event.pointerId,
         bp,
         anchorDx: x - bp.minX,
         anchorDy: y - bp.minY,
-        sourceIndices: selectedTileIndices(),
+        sourceIndices,
+        sourceSet: new Set(sourceIndices),
         clickIndex: index,
         startX: event.clientX,
         startY: event.clientY,
@@ -1796,6 +1850,7 @@ boardElement.addEventListener('pointerdown', event => {
       };
       return;
     }
+    const wasAlreadySelected = !selection && index === focused && Boolean(board[index]);
     clearSelection();
     setFocus(index);
     if (board[index] && !portAt(level, x, y)) {
@@ -1807,11 +1862,12 @@ boardElement.addEventListener('pointerdown', event => {
         startY: event.clientY,
         shiftKey: false,
         selectOnClick: false,
+        wasAlreadySelected,
         active: false,
       };
       return;
     }
-    marquee = { id: event.pointerId, anchorX: x, anchorY: y, curX: x, curY: y, active: false };
+    marquee = { id: event.pointerId, anchorX: x, anchorY: y, curX: x, curY: y, active: false, overwriteIndex: null };
     return;
   }
 
@@ -1856,8 +1912,22 @@ boardElement.addEventListener('pointerdown', event => {
       startY: event.clientY,
       shiftKey: false,
       selectOnClick: existing.kind !== tool,
+      wasAlreadySelected: false,
       active: false,
     };
+    return;
+  }
+
+  if (tool !== 'belt') {
+    aiming = {
+      id: event.pointerId,
+      index,
+      startX: event.clientX,
+      startY: event.clientY,
+      group: { changed: false },
+    };
+    paint(index, aiming.group);
+    updateCursorBadge();
     return;
   }
 
@@ -1881,6 +1951,22 @@ window.addEventListener('pointermove', event => {
       els['cursor-badge'].style.left = Math.round(event.clientX) + 'px';
       els['cursor-badge'].style.top = Math.round(event.clientY) + 'px';
     }
+  }
+
+  if (aiming?.id === event.pointerId) {
+    const dx = event.clientX - aiming.startX;
+    const dy = event.clientY - aiming.startY;
+    if (Math.hypot(dx, dy) >= 12) {
+      const aimDir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+      const current = board[aiming.index];
+      if (current && current.direction !== aimDir) {
+        direction = aimDir;
+        renderTools();
+        applyPart(aiming.index, { ...current, direction: aimDir }, aiming.group);
+      }
+      updateCursorBadge();
+    }
+    return;
   }
 
   if (erasing?.id === event.pointerId) {
@@ -1992,6 +2078,13 @@ window.addEventListener('pointerup', event => {
     handledContextErase = false;
   }, 0);
 
+  if (aiming?.id === event.pointerId) {
+    aiming = null;
+    updatePreview();
+    updateCursorBadge();
+    return;
+  }
+
   if (erasing?.id === event.pointerId) {
     erasing = null;
     updatePreview();
@@ -2004,7 +2097,11 @@ window.addEventListener('pointerup', event => {
     marquee = null;
     if (!finished.active) {
       clearSelection();
-      setFocus(cellIndex(level, finished.anchorX, finished.anchorY));
+      const targetIdx = cellIndex(level, finished.anchorX, finished.anchorY);
+      setFocus(targetIdx);
+      if (finished.overwriteIndex !== null) {
+        paint(finished.overwriteIndex);
+      }
     }
     updatePreview();
     updateCursorBadge();
@@ -2021,27 +2118,25 @@ window.addEventListener('pointerup', event => {
       const hy = Math.floor(dropCell / level.width);
       const originX = hx - drag.anchorDx;
       const originY = hy - drag.anchorDy;
-      remember();
-      for (const idx of drag.sourceIndices) {
-        board[idx] = null;
-        renderCell(idx);
+      if (canPlaceBlueprint(originX, originY, drag.bp)) {
+        remember();
+        for (const idx of drag.sourceIndices) {
+          board[idx] = null;
+          renderCell(idx);
+        }
+        for (const { dx, dy, tile } of drag.bp.items) {
+          const tIdx = cellIndex(level, originX + dx, originY + dy);
+          board[tIdx] = cloneTile(tile);
+          renderCell(tIdx);
+        }
+        setSelection({
+          x1: originX,
+          y1: originY,
+          x2: originX + drag.bp.width - 1,
+          y2: originY + drag.bp.height - 1,
+        });
+        saveBoard();
       }
-      for (const { dx, dy, tile } of drag.bp.items) {
-        const tx = originX + dx;
-        const ty = originY + dy;
-        if (tx < 0 || ty < 0 || tx >= level.width || ty >= level.height) continue;
-        if (portAt(level, tx, ty) || !allowsTile(level, tile.kind)) continue;
-        const tIdx = cellIndex(level, tx, ty);
-        board[tIdx] = cloneTile(tile);
-        renderCell(tIdx);
-      }
-      setSelection({
-        x1: Math.max(0, originX),
-        y1: Math.max(0, originY),
-        x2: Math.min(level.width - 1, originX + drag.bp.width - 1),
-        y2: Math.min(level.height - 1, originY + drag.bp.height - 1),
-      });
-      saveBoard();
     } else if (!drag.active) {
       clearSelection();
       setFocus(drag.clickIndex);
@@ -2084,6 +2179,9 @@ window.addEventListener('pointerup', event => {
       tool = 'select';
       updateToolDetails();
       setFocus(drag.startIndex);
+    } else if (tool === 'select' && drag.wasAlreadySelected) {
+      const current = board[drag.startIndex];
+      if (current) applyPart(drag.startIndex, { ...current, direction: (current.direction + 1) % directions.length });
     } else if (!drag.shiftKey && tool !== 'select') {
       const current = board[drag.startIndex];
       if (current && current.kind === tool) {
@@ -2114,11 +2212,19 @@ for (const type of ['pointercancel', 'blur']) {
   window.addEventListener(type, () => {
     handledPointerClick = false;
     handledContextErase = false;
+    shiftHeld = false;
     cancelDrag();
     hideTip();
     hideCursorBadge();
   });
 }
+document.addEventListener('keyup', event => {
+  if (event.key === 'Shift' && shiftHeld) {
+    shiftHeld = false;
+    updatePreview();
+    updateCursorBadge();
+  }
+});
 boardElement.addEventListener('click', event => {
   if (handledPointerClick) {
     handledPointerClick = false;
@@ -2174,6 +2280,11 @@ boardElement.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Shift' && !shiftHeld) {
+    shiftHeld = true;
+    updatePreview();
+    updateCursorBadge();
+  }
   if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
   if ((event.ctrlKey || event.metaKey) && !event.altKey) {
     const lower = event.key.toLowerCase();

@@ -615,6 +615,62 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   // Esc exits Stamp mode cleanly.
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'Escape' }));
 
+  // 5b. Re-clicking an already-selected Reader in Select mode rotates it without switching tools!
+  // Select the reader at (7, 3) (we are in Select mode after Esc -> 1st click selects, 2nd click rotates!)
+  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 45, button: 0, clientX: 280, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 45, clientX: 280, clientY: 120 }));
+  assert.equal(cells()[idx(7, 3, 11)].querySelector('.part.reader').style.getPropertyValue('--rotation'), '90deg');
+  // Hovering the already-selected reader shows Rotate cue, and clicking again rotates it to 180deg!
+  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse', clientX: 280, clientY: 120 }));
+  assert.match(doc.getElementById('cursor-badge').textContent, /Rotate/);
+  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 46, button: 0, clientX: 280, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 46, clientX: 280, clientY: 120 }));
+  assert.equal(cells()[idx(7, 3, 11)].querySelector('.part.reader').style.getPropertyValue('--rotation'), '180deg',
+    'Re-clicking an already-selected reader rotates it in place');
+
+  // 5c. Shift+Click overwrites an underlying tile cleanly (while holding Shift updates cursor badge)!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'Shift' }));
+  assert.match(doc.getElementById('cursor-badge').textContent, /Overwrite/);
+  cells()[idx(7, 3, 11)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 47, button: 0, shiftKey: true, clientX: 280, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 47, clientX: 280, clientY: 120 }));
+  doc.dispatchEvent(new MiniEvent('keyup', { key: 'Shift' }));
+  assert.ok(cells()[idx(7, 3, 11)].querySelector('.part.belt'), 'Shift+Click overwrote reader with belt');
+
+  // 5d. Click-and-aim for Writers & Readers: drag left aims West without creating duplicates!
+  doc.getElementById('level-nav').children[7].dispatchEvent(new MiniEvent('click', { button: 0 })); // Level 8 RC Cars (7x7, has writers)
+  assert.equal(doc.getElementById('mission-title').textContent, 'RC Cars!');
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '3' })); // Blue writer
+  cells()[idx(3, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 48, button: 0, clientX: 120, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 48, clientX: 90, clientY: 120 })); // drag 30px West
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 48, clientX: 90, clientY: 120 }));
+  assert.equal(cells()[idx(3, 3, 7)].querySelector('.part.writeB').style.getPropertyValue('--rotation'), '180deg',
+    'Click-and-drag aimed Blue writer West');
+  assert.equal(cells()[idx(2, 3, 7)].querySelector('.part'), null, 'Aiming writer did NOT create duplicate writers');
+
+  // 5e. Dragging a boxed selection over existing tiles cleanly moves/overwrites without losing tiles!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
+  cells()[idx(4, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 49, button: 0, clientX: 160, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 49, clientX: 160, clientY: 120 }));
+  // Existing tile at (5, 3) that will be overlapped when moving (3,3)..(4,3) -> (4,3)..(5,3)
+  cells()[idx(5, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 50, button: 0, clientX: 200, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 50, clientX: 200, clientY: 120 }));
+  // Box-select (3,3)..(4,3)
+  setPointElement(cells()[idx(3, 3, 7)]);
+  cells()[idx(3, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 51, button: 0, shiftKey: true, clientX: 120, clientY: 120 }));
+  setPointElement(cells()[idx(4, 3, 7)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 51, clientX: 160, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 51, clientX: 160, clientY: 120 }));
+  // Drag the boxed selection 1 cell right so (3,3) moves to (4,3) and (4,3) moves onto existing (5,3)
+  cells()[idx(3, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 52, button: 0, clientX: 120, clientY: 120 }));
+  setPointElement(cells()[idx(4, 3, 7)]);
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 52, clientX: 160, clientY: 120 }));
+  assert.ok(cells()[idx(5, 3, 7)].classList.contains('action-replace'), 'Non-source overlapped tile highlighted cleanly');
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 52, clientX: 160, clientY: 120 }));
+  assert.equal(cells()[idx(3, 3, 7)].querySelector('.part'), null, 'Source (3,3) vacated');
+  assert.ok(cells()[idx(4, 3, 7)].querySelector('.part.writeB'), 'Blue writer moved cleanly to (4,3)');
+  assert.ok(cells()[idx(5, 3, 7)].querySelector('.part.belt'), 'Belt moved cleanly over existing tile at (5,3)');
+
   // 6. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
   const firstCell = cells()[0];
   firstCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));

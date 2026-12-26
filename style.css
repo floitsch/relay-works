@@ -196,6 +196,7 @@ kbd { font: 650 .67rem/1 var(--mono); padding: 2px 4px; border: 1px solid #4b585
   position: relative;
   container-type: inline-size;
 }
+.cell > * { grid-area: 1 / 1; }
 .cell:empty::after { content: ''; width: 3px; height: 3px; border-radius: 50%; background: #415057; }
 .cell:hover { border-color: #9cac8a; background: #2a363a; }
 .cell.has-part { cursor: grab; }
@@ -351,7 +352,7 @@ kbd { font: 650 .67rem/1 var(--mono); padding: 2px 4px; border: 1px solid #4b585
   pointer-events: none;
 }
 .cell .part { font-size: clamp(.52rem, 48cqi, 1.48rem); }
-.cell .part.ghost-preview { opacity: .42; border-style: dashed; }
+.cell .part.ghost-preview { opacity: .52; border-style: dashed; z-index: 2; }
 .part.reader { --tile-color: #d8c6f7; background: #423653; }
 .part.reader span { position: absolute; line-height: 1; background: transparent; }
 .part.reader .straight { left: 56%; top: 50%; transform: translateY(-50%); font-size: .86em; opacity: .9; }
