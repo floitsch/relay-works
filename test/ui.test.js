@@ -399,6 +399,27 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells()[idx(2, 2)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
   assert.equal(cells()[idx(2, 3)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg');
 
+  // Pressing R/WASD while hovering a placed belt must NOT mutate that placed belt!
+  cells()[idx(2, 2)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'r' }));
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'w' }));
+  assert.equal(cells()[idx(2, 2)].querySelector('.part').style.getPropertyValue('--rotation'), '90deg',
+    'R/WASD in placement mode never accidentally rotates a hovered placed tile');
+  // Restore next-part direction to South for clarity.
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 's' }));
+
+  // Clicking an existing belt 4 times cycles through ALL 4 directions (90 -> 180 -> 270 -> 0 -> 90)!
+  const seenAngles = [];
+  for (let i = 0; i < 4; i++) {
+    cells()[idx(2, 2)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 20 + i, button: 0, clientX: 90, clientY: 90 }));
+    win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 20 + i, clientX: 90, clientY: 90 }));
+    seenAngles.push(cells()[idx(2, 2)].querySelector('.part').style.getPropertyValue('--rotation'));
+  }
+  assert.deepEqual(seenAngles, ['180deg', '270deg', '0deg', '90deg'], 'Clicking a belt cycles all 4 orientations');
+  // Undo those 4 test rotations so history returns cleanly to right after the belt drag stroke.
+  for (let i = 0; i < 4; i++) doc.dispatchEvent(new MiniEvent('keydown', { key: 'z' }));
+  board.dispatchEvent(new MiniEvent('pointerleave', { bubbles: false }));
+
   // Right-click drag erases multiple belts in one undoable stroke!
   setPointElement(cells()[idx(2, 2)]);
   cells()[idx(2, 2)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 8, button: 2, clientX: 90, clientY: 90 }));

@@ -861,6 +861,7 @@ function toggleWatch() {
       renderControls();
     }
   }, speed.ms);
+  playback?.unref?.();
   renderControls();
 }
 
@@ -1061,12 +1062,7 @@ function cancelDrag() {
 }
 
 function activeTileIndex() {
-  if (hoveredCell !== null) return board[hoveredCell] ? hoveredCell : null;
-  if (document.activeElement === buttons[focused] && board[focused] &&
-      (tool === 'select' || board[focused].kind === tool)) {
-    return focused;
-  }
-  return null;
+  return tool === 'select' && board[focused] ? focused : null;
 }
 
 function rotateAction(forceNext = false) {
@@ -1435,9 +1431,7 @@ window.addEventListener('pointerup', event => {
       }
     } else if (!drag.shiftKey && tool !== 'select') {
       const current = board[drag.startIndex];
-      const wantMirrored = Boolean(readerSymbols[tool] && mirrored);
-      if (current && current.kind === tool && current.direction === direction &&
-          Boolean(current.mirrored) === wantMirrored) {
+      if (current && current.kind === tool) {
         applyPart(drag.startIndex, { ...current, direction: (current.direction + 1) % directions.length });
       } else {
         paint(drag.startIndex);
@@ -1453,8 +1447,7 @@ window.addEventListener('pointerup', event => {
     if (finished.deferredStart && !finished.moved) {
       const current = board[finished.startIndex];
       if (current && current.kind === 'belt') {
-        const nextDir = current.direction === direction
-          ? (current.direction + 1) % directions.length : direction;
+        const nextDir = (current.direction + 1) % directions.length;
         applyPart(finished.startIndex, { kind: 'belt', direction: nextDir });
       }
     }
@@ -1480,10 +1473,7 @@ boardElement.addEventListener('click', event => {
   setFocus(index);
   if (!event.shiftKey) {
     const current = board[index];
-    const wantMirrored = Boolean(readerSymbols[tool] && mirrored);
-    if (current && tool !== 'erase' && tool !== 'select' &&
-        current.kind === tool && current.direction === direction &&
-        Boolean(current.mirrored) === wantMirrored) {
+    if (current && tool !== 'erase' && tool !== 'select' && current.kind === tool) {
       applyPart(index, { ...current, direction: (current.direction + 1) % directions.length });
     } else {
       paint(index);

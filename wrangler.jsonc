@@ -7,7 +7,7 @@
     {
       "binding": "DB",
       "database_name": "relay-works-scores",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ee7d6fd2-1d87-48e8-8c65-231ce217f611",
       "migrations_dir": "migrations"
     }
   ],
