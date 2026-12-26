@@ -34,7 +34,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span>Elapsed <strong id="elapsed">0:00</strong></span>
           <span id="daily-best" class="daily-best" hidden></span>
-          <button type="button" class="text-button" id="share">Copy daily link</button>
+          <button type="button" class="text-button" id="share" data-tip="Share today's daily challenge link or your spoiler-free result scorecard">Share daily</button>
         </div>
       </div>
       <nav id="level-nav" class="level-nav" aria-label="Levels"></nav>
@@ -74,7 +74,7 @@
           <button type="button" id="close-guide" class="quiet-button guide-close" aria-label="Dismiss guide" data-tip="Hide guide (click ? Guide anytime to reopen)">×</button>
         </div>
         <div id="board-export" class="board-export" hidden>
-          <label for="board-text">Copy this snapshot and paste it into your message.</label>
+          <label id="export-label" for="board-text">Copy this snapshot and paste it into your message.</label>
           <button type="button" id="close-export" class="quiet-button">Close</button>
           <textarea id="board-text" readonly spellcheck="false" wrap="off" rows="8"></textarea>
         </div>
@@ -146,7 +146,10 @@
           </div>
           <div id="result" class="result" aria-live="polite"></div>
           <button type="button" id="failure" class="text-button" hidden>Inspect failing tape</button>
-          <button type="button" id="next" class="secondary-button" hidden>Next puzzle →</button>
+          <div class="post-solve-actions">
+            <button type="button" id="share-result" class="secondary-button" data-tip="Copy or share a spoiler-free scorecard for your solution" hidden>Share result</button>
+            <button type="button" id="next" class="secondary-button" hidden>Next puzzle →</button>
+          </div>
         </section>
 
         <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">

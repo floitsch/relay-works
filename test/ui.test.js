@@ -314,9 +314,14 @@ function installDom() {
     getItem: key => storage.get(key) ?? null,
     setItem: (key, val) => storage.set(key, String(val)),
   };
+  let lastCopied = '';
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
-    value: { clipboard: { writeText: async () => {} } },
+    value: {
+      clipboard: {
+        writeText: async text => { lastCopied = text; },
+      },
+    },
   });
 
   const db = createTestD1();
@@ -329,11 +334,12 @@ function installDom() {
     doc,
     win,
     setPointElement(el) { hitElement = el; },
+    getLastCopied() { return lastCopied; },
   };
 }
 
 test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathing, and undo/redo', async () => {
-  const { doc, win, setPointElement } = installDom();
+  const { doc, win, setPointElement, getLastCopied } = installDom();
   const appSource = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 
   // Audit every static els.xxx / els['xxx'] lookup in app.js against index.html IDs.
@@ -458,6 +464,18 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.match(doc.getElementById('leaderboard-list').textContent, /Ada/);
 
+  // Solving reveals Share result button and copies a spoiler-free emoji silhouette scorecard!
+  assert.equal(doc.getElementById('share-result').hidden, false, 'Share result shown after solving');
+  doc.getElementById('share-result').click();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const campaignShare = getLastCopied();
+  assert.match(campaignShare, /Relay Works · Level 1 Robotoast!/);
+  assert.match(campaignShare, /🧩 4 parts/);
+  assert.match(campaignShare, /🏆 #1/);
+  assert.ok(campaignShare.includes('🟦') && campaignShare.includes('🟩') && campaignShare.includes('⬜'),
+    'Scorecard includes spoiler-free board silhouette');
+  assert.match(campaignShare, /https:\/\/relay-works\.floitsch\.workers\.dev\//);
+
   // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, instant speed, and inlet collision message!
   const level3Link = doc.getElementById('level-nav').children[2];
   level3Link.dispatchEvent(new MiniEvent('click', { button: 0 }));
@@ -469,7 +487,13 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   // Drag B/R reader from Parts palette onto (3, 2) on 7x7 board!
   const readerTool = doc.getElementById('tools').querySelector('[data-tool="reader"]');
   assert.ok(readerTool);
-  readerTool.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 2, button: 0, clientX: 300, clientY: 100 }));
+  // Touch pointerdown on a palette tool must NOT start palette drag (so horizontal mobile dock scrolls cleanly).
+  readerTool.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 99, pointerType: 'touch', button: 0, clientX: 300, clientY: 100 }));
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 99, pointerType: 'touch', clientX: 240, clientY: 100 }));
+  assert.equal(doc.getElementById('drag-ghost').hidden, true, 'Touch swipe on tool dock does not hijack scroll with drag ghost');
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 99, pointerType: 'touch', clientX: 240, clientY: 100 }));
+
+  readerTool.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 300, clientY: 100 }));
   setPointElement(cells()[idx(3, 2, 7)]);
   win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 2, clientX: 120, clientY: 120 }));
   assert.equal(doc.getElementById('drag-ghost').hidden, false, 'Drag ghost appears during palette drag');
@@ -527,11 +551,18 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   );
   assert.match(doc.getElementById('watch').textContent, /Watch/, 'Watch stops cleanly when tape finishes');
 
-  // 4. Daily challenge tracks fewest parts (primary) and elapsed time (secondary), and isolates state from Campaign.
+  // 4. Daily challenge tracks fewest parts (primary) and elapsed time (secondary), supports sharing, and isolates state from Campaign.
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
   assert.equal(doc.getElementById('daily-meta').hidden, false);
   assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
   assert.equal(cells().length, 99, 'Daily board is 11x9');
+
+  // Sharing an unsolved Daily copies a challenge invite with the ?daily=YYYY-MM-DD link!
+  doc.getElementById('share').click();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const dailyInvite = getLastCopied();
+  assert.match(dailyInvite, /Relay Works Daily · \d{4}-\d{2}-\d{2}/);
+  assert.match(dailyInvite, /\?daily=\d{4}-\d{2}-\d{2}/);
   // Place a tile on Daily, hover cell 45, and trigger a failing Daily test before switching to Campaign!
   cells()[45].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
   cells()[45].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 30, button: 0, clientX: 60, clientY: 60 }));

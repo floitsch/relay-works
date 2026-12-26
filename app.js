@@ -75,6 +75,7 @@ let verification = null;
 let failure = null;
 let copyRequest = 0;
 let leaderboardRequest = 0;
+let latestLeaderboard = null;
 
 function ensurePlayerId() {
   if (typeof progress._playerId === 'string' && /^[0-9a-f]{32}$/.test(progress._playerId)) {
@@ -208,6 +209,7 @@ function openLevel(puzzle) {
   verification = null;
   failure = null;
   previousRobot = null;
+  latestLeaderboard = null;
 
   level = puzzle;
   progress[level.id] ??= {};
@@ -255,7 +257,8 @@ function openLevel(puzzle) {
   els['board-export'].hidden = true;
   els['copy-board'].textContent = 'Copy board';
   els['copy-status'].textContent = '';
-  els.share.textContent = 'Copy daily link';
+  els.share.textContent = progress[level.id]?.completedAt ? 'Share result' : 'Share daily';
+  els['share-result'].textContent = 'Share result';
   const activeTab = isCampaign ? 'campaign-tab'
     : isWorkshop ? 'workshop-tab'
       : level.date ? 'daily-tab' : 'challenges-tab';
@@ -356,6 +359,7 @@ function renderLevelNav() {
     link.addEventListener('click', event => followLink(event, link.href));
     return link;
   }));
+  els['level-nav'].querySelector('[aria-current="page"]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
 }
 
 function mark(kind, angle = 0, flipped = false) {
@@ -830,6 +834,8 @@ function resetRun() {
   setResult(progress[level.id].completedAt ? 'Solved previously on this device.' : '');
   els.failure.hidden = true;
   els.next.hidden = true;
+  els['share-result'].hidden = !progress[level.id].completedAt;
+  els.share.textContent = progress[level.id].completedAt ? 'Share result' : 'Share daily';
   renderRun();
   renderControls();
 }
@@ -884,6 +890,8 @@ function runTests() {
     const score = parts + (parts === 1 ? ' part' : ' parts') +
       (elapsed !== null ? ' · ' + formatClock(elapsed) : '');
     setResult('Passed all ' + verification.results.length + ' test cases (' + score + ').', 'passed');
+    els['share-result'].hidden = false;
+    els.share.textContent = 'Share result';
     els.next.hidden = !nextPuzzle();
     renderLevelNav();
     renderTimer();
@@ -1638,7 +1646,7 @@ function orientAction(newDirection) {
 }
 
 function startPaletteDrag(event, kind) {
-  if (event.button !== 0 || kind === 'select') return;
+  if (event.button !== 0 || event.pointerType === 'touch' || kind === 'select') return;
   hideTip();
   selectTool(kind);
   paletteDrag = {
@@ -2458,15 +2466,150 @@ els['copy-board'].addEventListener('click', async () => {
     els['copy-status'].textContent = 'Board copied. Paste it into your message.';
     setTimeout(() => {
       if (request === copyRequest) els['copy-board'].textContent = 'Copy board';
-    }, 1400);
+    }, 1400)?.unref?.();
   } catch {
     if (request !== copyRequest) return;
+    els['export-label'].textContent = 'Copy this snapshot and paste it into your message.';
     els['board-text'].value = snapshot;
     els['board-export'].hidden = false;
     els['board-text'].focus();
     els['board-text'].select();
   }
 });
+
+function boardSilhouette(puzzle, currentBoard) {
+  let minY = Math.min(puzzle.start.y, puzzle.exit.y);
+  let maxY = Math.max(puzzle.start.y, puzzle.exit.y);
+  let minX = Math.min(puzzle.start.x, puzzle.exit.x);
+  let maxX = Math.max(puzzle.start.x, puzzle.exit.x);
+  for (let y = 0; y < puzzle.height; y++) {
+    for (let x = 0; x < puzzle.width; x++) {
+      if (currentBoard[cellIndex(puzzle, x, y)]) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+  }
+  if (puzzle.width <= 11) {
+    minX = 0;
+    maxX = puzzle.width - 1;
+  }
+  const rows = [];
+  for (let y = minY; y <= maxY; y++) {
+    let row = '';
+    for (let x = minX; x <= maxX; x++) {
+      const port = portAt(puzzle, x, y);
+      if (port === puzzle.start) row += '🟦';
+      else if (port === puzzle.exit) row += '🟩';
+      else if (currentBoard[cellIndex(puzzle, x, y)]) row += '⬜';
+      else row += '⬛';
+    }
+    rows.push(row);
+  }
+  return rows.join('\n');
+}
+
+function shareUrlFor(puzzle) {
+  const href = puzzle.date
+    ? dailyHref(puzzle.date)
+    : puzzle.difficulty
+      ? challengeHref(puzzle.difficulty, puzzle.seed)
+      : puzzleHref(puzzle);
+  return new URL(href, location.href).href;
+}
+
+function buildShareScorecard() {
+  const puzzle = level;
+  const url = shareUrlFor(puzzle);
+  const record = progress[puzzle.id] ?? {};
+  const solved = Boolean(verification?.passed || record.completedAt);
+  if (!solved) {
+    if (puzzle.date) {
+      return {
+        title: `Relay Works Daily · ${puzzle.date}`,
+        text: [
+          `🤖 Relay Works Daily · ${puzzle.date}`,
+          'Can you solve today’s circuit? Ranked by fewest parts, then time.',
+          '',
+          url,
+        ].join('\n'),
+      };
+    }
+    return {
+      title: `Relay Works · ${puzzle.title}`,
+      text: [`🤖 Relay Works · ${puzzle.title}`, '', url].join('\n'),
+    };
+  }
+
+  const header = puzzle.date
+    ? `🤖 Relay Works Daily · ${puzzle.date}`
+    : campaign.includes(puzzle)
+      ? `🤖 Relay Works · Level ${puzzle.number} ${puzzle.title}`
+      : `🤖 Relay Works · ${puzzle.title}`;
+
+  const currentParts = countPlacedParts();
+  const parts = verification?.passed ? currentParts : (record.bestParts ?? currentParts);
+  const partsText = `${parts} ${parts === 1 ? 'part' : 'parts'}`;
+  const rank = latestLeaderboard?.puzzleId === puzzle.id ? latestLeaderboard.self?.rank : null;
+
+  let stats;
+  if (puzzle.date) {
+    const elapsed = record.bestElapsed ?? record.elapsed ?? Math.max(0, Date.now() - record.startedAt);
+    stats = `🧩 ${partsText} · ⏱️ ${formatClock(elapsed)}`;
+  } else {
+    const steps = verification?.passed
+      ? verification.results.reduce((sum, entry) => sum + entry.actual.steps, 0)
+      : (latestLeaderboard?.puzzleId === puzzle.id ? latestLeaderboard.self?.steps : null);
+    stats = `🧩 ${partsText}` + (Number.isInteger(steps) ? ` · 👣 ${steps} moves` : '');
+  }
+  if (rank) stats += ` · 🏆 #${rank}`;
+
+  const lines = [header, stats];
+  if (currentParts > 0) {
+    lines.push(boardSilhouette(puzzle, board));
+    lines.push('🟦 Inlet · 🟩 Outlet · ⬜ Part');
+  }
+  lines.push('', url);
+  return { title: header, text: lines.join('\n') };
+}
+
+async function shareScorecard(triggerButton) {
+  const request = ++copyRequest;
+  const puzzle = level;
+  const originalLabel = triggerButton.textContent;
+  const { title, text } = buildShareScorecard();
+  const preferNative = typeof navigator.share === 'function' &&
+    Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+
+  if (preferNative) {
+    try {
+      await navigator.share({ title, text });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(text);
+    if (request !== copyRequest || puzzle !== level) return;
+    els['board-export'].hidden = true;
+    triggerButton.textContent = 'Copied!';
+    els['copy-status'].textContent = 'Result copied. Paste it anywhere to share.';
+    setTimeout(() => {
+      if (request === copyRequest && puzzle === level) triggerButton.textContent = originalLabel;
+    }, 1500)?.unref?.();
+  } catch {
+    if (request !== copyRequest || puzzle !== level) return;
+    els['export-label'].textContent = 'Copy this scorecard and paste it anywhere to share.';
+    els['board-text'].value = text;
+    els['board-export'].hidden = false;
+    els['board-text'].focus();
+    els['board-text'].select();
+  }
+}
 els['close-export'].addEventListener('click', () => {
   els['board-export'].hidden = true;
   els['copy-board'].focus();
@@ -2484,7 +2627,8 @@ els.next.addEventListener('click', () => {
   const next = nextPuzzle();
   if (next) navigate(puzzleHref(next));
 });
-els.share.addEventListener('click', () => copyPuzzleLink(els.share, dailyHref(level.date)));
+els.share.addEventListener('click', () => shareScorecard(els.share));
+els['share-result'].addEventListener('click', () => shareScorecard(els['share-result']));
 els['campaign-tab'].addEventListener('click', event => followLink(event, './'));
 els['workshop-tab'].addEventListener('click', event => followLink(event, workshopHref(workshop[0])));
 els['challenges-tab'].addEventListener('click', event => followLink(event, challengeHref('standard')));
@@ -2530,6 +2674,7 @@ function buildLeaderboardRow(entry, isDaily) {
 }
 
 function renderLeaderboard(data, note = '') {
+  latestLeaderboard = data;
   const isDaily = data.mode === 'daily';
   els['leaderboard-count'].textContent = data.totalPlayers + (data.totalPlayers === 1 ? ' solver' : ' solvers');
   els['leaderboard-list'].replaceChildren(
