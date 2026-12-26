@@ -2,7 +2,26 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import worker from '../worker/index.js';
+
+function createTestD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(fs.readFileSync(new URL('../migrations/0001_scores.sql', import.meta.url), 'utf8'));
+  return {
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async all() { return { results: stmt.all(...args) }; },
+        async first() { return stmt.get(...args) ?? null; },
+        async run() { return { meta: { changes: stmt.run(...args).changes } }; },
+      };
+    },
+  };
+}
 
 class ClassList {
   constructor(owner) {
@@ -300,6 +319,12 @@ function installDom() {
     value: { clipboard: { writeText: async () => {} } },
   });
 
+  const db = createTestD1();
+  globalThis.fetch = (url, init) => worker.fetch(
+    new Request(new URL(url, win.location.href).href, init),
+    { DB: db },
+  );
+
   return {
     doc,
     win,
@@ -394,6 +419,19 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(doc.getElementById('redo').disabled, false);
   doc.dispatchEvent(new MiniEvent('keydown', { key: 'y' }));
   assert.ok(cells()[idx(2, 1)].querySelector('.part'), 'Stroke restored via Y redo');
+
+  // Solve Level 1 (Robotoast!) and verify auto-submission to the Worker/D1 leaderboard + nickname rename!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 't' }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.match(doc.getElementById('result').textContent, /Passed all/);
+  assert.equal(doc.getElementById('leaderboard-count').textContent, '1 solver');
+  assert.equal(doc.getElementById('leaderboard-list').children.length, 1);
+  assert.match(doc.getElementById('leaderboard-status').textContent, /New personal best! Rank #1 of 1/);
+
+  doc.getElementById('player-name').value = 'Ada';
+  doc.getElementById('player-form').dispatchEvent(new MiniEvent('submit'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.match(doc.getElementById('leaderboard-list').textContent, /Ada/);
 
   // 3. Navigate to Level 3 (Robolamp!) to test palette drag, board tile move, instant speed, and inlet collision message!
   const level3Link = doc.getElementById('level-nav').children[2];

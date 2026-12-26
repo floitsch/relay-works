@@ -3,6 +3,7 @@
 .wrangler/
 .assetsignore
 .gitignore
+migrations/
 node_modules/
 test/
 worker/

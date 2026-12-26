@@ -144,6 +144,22 @@
           <button type="button" id="failure" class="text-button" hidden>Inspect failing tape</button>
           <button type="button" id="next" class="secondary-button" hidden>Next puzzle →</button>
         </section>
+
+        <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+          <div class="side-heading">
+            <h2 id="leaderboard-title">Leaderboard</h2>
+            <span id="leaderboard-count" class="dimensions"></span>
+          </div>
+          <p id="leaderboard-rule" class="test-note"></p>
+          <form id="player-form" class="player-form">
+            <label for="player-name" class="visually-hidden">Nickname</label>
+            <input id="player-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Set nickname (optional)">
+            <button type="submit" id="save-name" class="action-pill" data-tip="Save your leaderboard display name across all puzzles">Save</button>
+          </form>
+          <div id="leaderboard-status" class="leaderboard-status" aria-live="polite"></div>
+          <ol id="leaderboard-list" class="leaderboard-list"></ol>
+          <div id="leaderboard-self" class="leaderboard-self" hidden></div>
+        </section>
       </aside>
     </div>
   </main>

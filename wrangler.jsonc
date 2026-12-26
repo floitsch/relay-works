@@ -1,8 +1,21 @@
 {
   "name": "relay-works",
+  "main": "worker/index.js",
   "account_id": "4b000dfd68f2ceb69331f3d022af7f6e",
   "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "relay-works-scores",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
   "assets": {
-    "directory": "."
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
   }
 }

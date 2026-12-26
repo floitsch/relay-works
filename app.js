@@ -65,6 +65,18 @@ let playback = null;
 let verification = null;
 let failure = null;
 let copyRequest = 0;
+let leaderboardRequest = 0;
+
+function ensurePlayerId() {
+  if (typeof progress._playerId === 'string' && /^[0-9a-f]{32}$/.test(progress._playerId)) {
+    return progress._playerId;
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  progress._playerId = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  saveProgress();
+  return progress._playerId;
+}
 
 function loadProgress() {
   try {
@@ -243,6 +255,7 @@ function openLevel(puzzle) {
   resetRun();
   renderCases();
   renderTimer();
+  loadLeaderboard();
 }
 
 function guideParagraph(...parts) {
@@ -799,6 +812,7 @@ function runTests() {
     els.next.hidden = !nextPuzzle();
     renderLevelNav();
     renderTimer();
+    submitScore(level, board.slice(), elapsed);
   } else {
     const passedCount = verification.results.filter(result => result.passed).length;
     const failedCount = verification.results.length - passedCount;
@@ -1676,6 +1690,135 @@ els['new-challenge'].addEventListener('click', () => {
 els['copy-challenge'].addEventListener('click', () =>
   copyPuzzleLink(els['copy-challenge'], level.difficulty ? challengeHref(level.difficulty, level.seed) : contractHref(level)));
 window.addEventListener('popstate', () => openLevel(route()));
+
+function buildLeaderboardRow(entry, isDaily) {
+  const row = document.createElement('li');
+  row.className = 'leaderboard-row' + (entry.isSelf ? ' is-self' : '');
+  const rank = document.createElement('span');
+  rank.className = 'leaderboard-rank';
+  rank.textContent = '#' + entry.rank;
+  const name = document.createElement('span');
+  name.className = 'leaderboard-name';
+  name.textContent = entry.name;
+  const parts = document.createElement('span');
+  parts.className = 'leaderboard-parts';
+  parts.textContent = entry.parts + (entry.parts === 1 ? ' pt' : ' pts');
+  const secondary = document.createElement('span');
+  secondary.className = 'leaderboard-secondary';
+  secondary.textContent = isDaily
+    ? (Number.isFinite(entry.elapsedMs) ? formatClock(entry.elapsedMs) : '—')
+    : entry.steps + ' mv';
+  row.append(rank, name, parts, secondary);
+  return row;
+}
+
+function renderLeaderboard(data, note = '') {
+  const isDaily = data.mode === 'daily';
+  els['leaderboard-count'].textContent = data.totalPlayers + (data.totalPlayers === 1 ? ' solver' : ' solvers');
+  els['leaderboard-list'].replaceChildren(
+    ...data.scores.map(entry => buildLeaderboardRow(entry, isDaily)),
+  );
+  if (data.self && !data.scores.some(entry => entry.isSelf)) {
+    const list = document.createElement('ol');
+    list.className = 'leaderboard-list';
+    list.append(buildLeaderboardRow(data.self, isDaily));
+    els['leaderboard-self'].replaceChildren(list);
+    els['leaderboard-self'].hidden = false;
+  } else {
+    els['leaderboard-self'].replaceChildren();
+    els['leaderboard-self'].hidden = true;
+  }
+  els['leaderboard-status'].textContent = note || (data.scores.length === 0 ? 'No verified scores yet — be the first!' : '');
+}
+
+async function loadLeaderboard() {
+  const puzzle = level;
+  const requestId = ++leaderboardRequest;
+  els['leaderboard-rule'].textContent = puzzle.date
+    ? 'Ranked by fewest parts, then elapsed time.'
+    : 'Ranked by fewest parts, then total moves.';
+  els['leaderboard-count'].textContent = '';
+  els['leaderboard-list'].replaceChildren();
+  els['leaderboard-self'].hidden = true;
+  if (typeof fetch !== 'function') {
+    els['leaderboard-status'].textContent = 'Leaderboard unavailable offline.';
+    return;
+  }
+  els['leaderboard-status'].textContent = 'Loading…';
+  try {
+    const query = '?puzzle=' + encodeURIComponent(puzzle.id) + '&player=' + encodeURIComponent(ensurePlayerId());
+    const response = await fetch('/api/scores' + query);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (puzzle !== level || requestId !== leaderboardRequest) return;
+    renderLeaderboard(data);
+  } catch {
+    if (puzzle !== level || requestId !== leaderboardRequest) return;
+    els['leaderboard-status'].textContent = 'Leaderboard unavailable offline.';
+  }
+}
+
+async function submitScore(puzzle, submittedBoard, elapsedMs) {
+  if (typeof fetch !== 'function') return;
+  const requestId = ++leaderboardRequest;
+  els['leaderboard-status'].textContent = 'Submitting verified score…';
+  try {
+    const response = await fetch('/api/scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        puzzleId: puzzle.id,
+        playerId: ensurePlayerId(),
+        name: progress._playerName ?? '',
+        board: submittedBoard,
+        elapsedMs,
+      }),
+    });
+    const data = await response.json();
+    if (puzzle !== level || requestId !== leaderboardRequest) return;
+    if (!response.ok) {
+      els['leaderboard-status'].textContent = data.error || 'Could not save score.';
+      return;
+    }
+    const note = data.self
+      ? (data.improved
+        ? `New personal best! Rank #${data.self.rank} of ${data.totalPlayers}.`
+        : `Verified! Your best stays #${data.self.rank} of ${data.totalPlayers}.`)
+      : '';
+    renderLeaderboard(data, note);
+  } catch {
+    if (puzzle !== level || requestId !== leaderboardRequest) return;
+    els['leaderboard-status'].textContent = 'Solved locally (leaderboard offline).';
+  }
+}
+
+async function savePlayerName(event) {
+  event.preventDefault();
+  const raw = els['player-name'].value.replace(/\s+/g, ' ').trim().slice(0, 24);
+  els['player-name'].value = raw;
+  progress._playerName = raw;
+  saveProgress();
+  if (typeof fetch !== 'function') {
+    els['leaderboard-status'].textContent = 'Nickname saved locally.';
+    return;
+  }
+  els['leaderboard-status'].textContent = 'Saving nickname…';
+  try {
+    const response = await fetch('/api/player', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId: ensurePlayerId(), name: raw }),
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    await loadLeaderboard();
+    els['leaderboard-status'].textContent = raw ? 'Nickname saved as ' + raw + '.' : 'Using anonymous guest name.';
+  } catch {
+    els['leaderboard-status'].textContent = 'Nickname saved locally.';
+  }
+}
+
+els['player-name'].value = progress._playerName ?? '';
+els['player-form'].addEventListener('submit', savePlayerName);
 
 for (const puzzle of contracts) {
   const option = document.createElement('option');

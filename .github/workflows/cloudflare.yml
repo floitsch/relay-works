@@ -32,4 +32,25 @@ jobs:
             echo '::warning::Automatic deployment skipped: add the CLOUDFLARE_API_TOKEN repository secret. The existing deployed site is unchanged.'
             exit 0
           fi
+          DB_ID=$(npx --yes wrangler@4 d1 list --json | node -e "
+            const list = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            const db = list.find(entry => entry.name === 'relay-works-scores');
+            if (db?.uuid) process.stdout.write(db.uuid);
+          ")
+          if [ -z "$DB_ID" ]; then
+            npx --yes wrangler@4 d1 create relay-works-scores
+            DB_ID=$(npx --yes wrangler@4 d1 list --json | node -e "
+              const list = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+              const db = list.find(entry => entry.name === 'relay-works-scores');
+              if (db?.uuid) process.stdout.write(db.uuid);
+            ")
+          fi
+          echo "Using D1 database relay-works-scores: $DB_ID"
+          node -e "
+            const fs = require('fs');
+            const id = process.argv[1];
+            const text = fs.readFileSync('wrangler.jsonc', 'utf8');
+            fs.writeFileSync('wrangler.jsonc', text.replace('00000000-0000-0000-0000-000000000000', id));
+          " "$DB_ID"
+          npx --yes wrangler@4 d1 migrations apply relay-works-scores --remote
           npm run deploy
