@@ -30,9 +30,10 @@
         <h1 id="mission-title"></h1>
         <p id="mission-description"></p>
         <div id="daily-meta" class="daily-meta" hidden>
-          <span>Target time <strong>≈ 10 min</strong></span>
+          <span>Rank <strong>1. Fewest parts · 2. Time</strong></span>
           <span class="dot" aria-hidden="true"></span>
           <span>Elapsed <strong id="elapsed">0:00</strong></span>
+          <span id="daily-best" class="daily-best" hidden></span>
           <button type="button" class="text-button" id="share">Copy daily link</button>
         </div>
       </div>
@@ -119,7 +120,7 @@
             <summary>Building tips &amp; shortcuts</summary>
             <p>Each test spawns a <strong>robot</strong> carrying a colored <strong>tape</strong> at the <strong>Inlet</strong> (one-way spawn hatch — running back into it rejects). Guide valid robots to the <strong>Outlet</strong>; stepping onto an empty cell or off the board rejects.</p>
             <p>A <strong>reader</strong> removes the leftmost matching symbol to pick one of three exits (unmatched or empty tapes go straight). A <strong>writer</strong> appends a symbol to the right end of the tape.</p>
-            <p><strong>Controls:</strong> Drag <strong>Belt</strong> across cells to auto-draw paths, drag any part from Parts onto the board, drag any <strong>Reader/Writer</strong> (or <kbd>Shift</kbd>+drag any tile) to move it, and <strong>right-click drag</strong> to erase. Hover any cell and press <kbd>R</kbd> to rotate, <kbd>F</kbd> to mirror, or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to orient directly. <kbd>Space</kbd> runs tests, <kbd>Z</kbd> undoes, <kbd>Y</kbd> redoes.</p>
+            <p><strong>Controls:</strong> Drag <strong>Belt</strong> across cells to auto-draw paths, drag any part from Parts onto the board, drag any <strong>Reader/Writer</strong> (or <kbd>Shift</kbd>+drag any tile) to move it, and <strong>right-click drag</strong> to erase. Hover any cell and press <kbd>R</kbd> to rotate, <kbd>F</kbd> to mirror, or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to orient directly. <kbd>T</kbd> runs all tests instantly, <kbd>Space</kbd> watches the selected tape, <kbd>Z</kbd> undoes, <kbd>Y</kbd> redoes.</p>
           </details>
         </section>
 
@@ -129,12 +130,15 @@
             <button class="text-button" id="hint" type="button" aria-expanded="false" aria-controls="hint-text" data-tip="Show or hide a puzzle-specific hint">Hint</button>
           </div>
           <div id="hint-text" class="hint" hidden></div>
-          <p class="test-note">Run tests to watch the selected sample, then check the full set.</p>
+          <p class="test-note">Run tests checks all cases instantly. Click any tape to watch or step through it.</p>
           <div id="cases" class="cases" role="group" aria-label="Sample tapes"></div>
           <div class="test-actions">
-            <button type="button" id="run" class="primary-button" data-tip="Run the selected tape on the board and verify all hidden test cases (Shortcut: Space)">▶ Run tests</button>
-            <button type="button" id="step" class="secondary-button" data-tip="Advance the robot by one single move to inspect your circuit step by step">Step</button>
-            <button type="button" id="speed" class="secondary-button speed-button" data-tip="Cycle playback speed: 1× (normal), 4× (fast), or ⚡ (instant verification)">1×</button>
+            <button type="button" id="run" class="primary-button" data-tip="Check all sample and hidden test cases immediately (Shortcut: T or Ctrl/Cmd + Enter)">✓ Run tests <kbd>T</kbd></button>
+          </div>
+          <div class="debug-actions">
+            <button type="button" id="watch" class="secondary-button" data-tip="Animate only the currently selected tape step by step on the board (Shortcut: Space)">▶ Watch <kbd>Space</kbd></button>
+            <button type="button" id="step" class="secondary-button" data-tip="Advance the selected tape by one single move to debug step by step">Step</button>
+            <button type="button" id="speed" class="secondary-button speed-button" data-tip="Toggle Watch animation speed: 1× (normal) or 4× (fast)">1×</button>
           </div>
           <div id="result" class="result" aria-live="polite"></div>
           <button type="button" id="failure" class="text-button" hidden>Inspect failing tape</button>

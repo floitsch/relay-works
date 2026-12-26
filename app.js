@@ -31,9 +31,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 
 const autoGuideLevels = new Set(['robotoast', 'robocoffee', 'robolamp', 'rc-cars', 'robocars', 'officers']);
 const speeds = [
-  { label: '1×', ms: 160, maxAnim: 50 },
-  { label: '4×', ms: 45, maxAnim: 120 },
-  { label: '⚡', ms: 0, maxAnim: 0 },
+  { label: '1×', ms: 170, maxAnim: 60 },
+  { label: '4×', ms: 45, maxAnim: 150 },
 ];
 const wasdDirections = { w: 3, d: 0, s: 1, a: 2 };
 
@@ -270,7 +269,7 @@ function renderGuide(open = false) {
   if (level.id === 'robotoast') {
     lines.push(
       guideParagraph('Each test spawns a ', ['strong', 'robot'], ' at the top ', ['strong', 'Inlet'], ' carrying a color ', ['strong', 'tape'], ' (like B R).'),
-      guideParagraph('Drag ', ['strong', 'Belt'], ' from Parts onto the board — or click & drag straight down from below the inlet to the ', ['strong', 'Outlet'], ' — then press ', ['strong', '▶ Run tests'], '. Hover any tile or button for details!'),
+      guideParagraph('Drag ', ['strong', 'Belt'], ' from Parts onto the board — or click & drag straight down from below the inlet to the ', ['strong', 'Outlet'], ' — then press ', ['strong', '✓ Run tests'], ' (', ['kbd', 'T'], ') to check all cases or ', ['strong', '▶ Watch'], ' (', ['kbd', 'Space'], ') to animate a tape.'),
     );
   } else if (level.id === 'robocoffee') {
     lines.push(
@@ -533,14 +532,30 @@ function updateInspector() {
   els['selected-cell'].textContent = cellSummary(inspectIndex);
 }
 
-function renderControls() {
+function countPlacedParts() {
   let parts = 0;
   for (const item of board) if (item) parts++;
+  return parts;
+}
+
+function formatClock(milliseconds) {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+function renderWatchButton() {
+  const kbd = document.createElement('kbd');
+  kbd.textContent = 'Space';
+  els.watch.replaceChildren(playback !== null ? 'Ⅱ Pause ' : '▶ Watch ', kbd);
+}
+
+function renderControls() {
+  const parts = countPlacedParts();
   els['part-count'].textContent = parts + (parts === 1 ? ' part' : ' parts');
   els.undo.disabled = history.length === 0;
   els.redo.disabled = redoHistory.length === 0;
   els.clear.disabled = parts === 0;
-  els.run.textContent = playback !== null ? 'Ⅱ Pause' : '▶ Run tests';
+  renderWatchButton();
   els.speed.textContent = speeds[speedIndex].label;
   updateInspector();
   const tile = board[focused];
@@ -661,6 +676,8 @@ function renderCases() {
     ? [...level.samples, failure.input] : level.samples;
   els.cases.replaceChildren(...inputs.map((sample, index) => {
     const item = button('', 'case');
+    const isHiddenFailure = failure && sample === failure.input && !level.samples.includes(sample);
+    if (isHiddenFailure) item.classList.add('hidden-failure');
     item.dataset.case = String(index);
     const expected = level.solve(sample);
     const result = verification?.results.find(test => test.input === sample);
@@ -679,14 +696,21 @@ function renderCases() {
       indicator.classList.add(result.passed ? 'passed' : 'failed');
     }
     renderTape(inTape, sample);
+    if (isHiddenFailure) {
+      const badge = document.createElement('span');
+      badge.className = 'case-badge';
+      badge.textContent = 'Hidden';
+      inTape.prepend ? inTape.prepend(badge) : inTape.children.unshift(badge);
+    }
     renderTape(outTape, expected);
     item.append(inTape, arrow, outTape, indicator);
-    const label = 'Input ' + (sample || 'empty') + ', expected ' + formatExpected(expected) +
+    const label = (isHiddenFailure ? 'Hidden failing test. ' : '') +
+      'Input ' + (sample || 'empty') + ', expected ' + formatExpected(expected) +
       (result ? (result.passed ? ', passed' : ', failed') : '');
     item.setAttribute('aria-label', label);
-    item.dataset.tip = `Sample test #${index + 1}\nInput tape: ${sample || 'empty (∅)'}\nExpected: ${formatExpected(expected)}` +
+    item.dataset.tip = `${isHiddenFailure ? 'Hidden failing test' : 'Sample test #' + (index + 1)}\nInput tape: ${sample || 'empty (∅)'}\nExpected: ${formatExpected(expected)}` +
       (result ? `\nLast run: ${result.passed ? 'Passed ✓' : 'Failed ×'}` : '') +
-      '\nClick to load this robot at the inlet.';
+      '\nClick to load this robot at the inlet for Watch/Step.';
     item.addEventListener('click', () => selectCase(sample));
     return item;
   }));
@@ -737,37 +761,60 @@ function describeOutcome(state) {
   return 'Run exceeded the simulation limit';
 }
 
-function describeFailureReason(actual) {
+function describeFailureReason(actual, sampleInput) {
   if (actual.status === 'reject') {
     if (actual.x === level.start.x && actual.y === level.start.y) return 'ran back into inlet';
-    return 'rejected';
+    const inside = actual.x >= 0 && actual.y >= 0 && actual.x < level.width && actual.y < level.height;
+    return inside ? 'hit empty cell' : 'left the board';
   }
   if (actual.status === 'accept') {
-    return typeof level.solve(input) === 'boolean' ? 'accepted' : 'delivered ' + (actual.tape || 'empty');
+    return typeof level.solve(sampleInput) === 'boolean' ? 'accepted' : 'delivered ' + (actual.tape || 'empty');
   }
-  if (actual.status === 'loop') return 'looped';
+  if (actual.status === 'loop') return 'stuck in a loop';
   return 'hit step limit';
 }
 
-function completeTests() {
+function runTests() {
   stopPlayback();
   verification = verify(level, board);
   failure = verification.results.find(result => !result.passed);
+  const parts = countPlacedParts();
   if (verification.passed) {
     const record = progress[level.id];
-    record.completedAt ??= Date.now();
-    if (level.date) record.elapsed ??= Math.max(0, record.completedAt - record.startedAt);
+    const now = Date.now();
+    record.completedAt ??= now;
+    const elapsed = level.date ? Math.max(0, now - record.startedAt) : null;
+    if (level.date) record.elapsed ??= elapsed;
+    const betterParts = record.bestParts === undefined || parts < record.bestParts;
+    const samePartsFaster = parts === record.bestParts &&
+      elapsed !== null && (record.bestElapsed === undefined || elapsed < record.bestElapsed);
+    if (betterParts || samePartsFaster) {
+      record.bestParts = parts;
+      if (elapsed !== null) record.bestElapsed = elapsed;
+    }
     saveProgress();
-    setResult('Passed all ' + verification.results.length + ' test cases.', 'passed');
+    const score = parts + (parts === 1 ? ' part' : ' parts') +
+      (elapsed !== null ? ' · ' + formatClock(elapsed) : '');
+    setResult('Passed all ' + verification.results.length + ' test cases (' + score + ').', 'passed');
     els.next.hidden = !nextPuzzle();
     renderLevelNav();
     renderTimer();
   } else {
-    const count = verification.results.filter(result => result.passed).length;
+    const passedCount = verification.results.filter(result => result.passed).length;
+    const failedCount = verification.results.length - passedCount;
+    const isHidden = !level.samples.includes(failure.input);
     const sampleName = failure.input ? JSON.stringify(failure.input) : 'empty tape';
-    const reason = describeFailureReason(failure.actual);
+    const reason = describeFailureReason(failure.actual, failure.input);
+    const inside = failure.actual.x >= 0 && failure.actual.y >= 0 &&
+      failure.actual.x < level.width && failure.actual.y < level.height;
+    const where = inside ? ` at row ${failure.actual.y + 1}, col ${failure.actual.x + 1}` : '';
+    input = failure.input;
+    run = startRun(level, board, input);
+    renderRun();
     setResult(
-      `${count} of ${verification.results.length} passed · Failed on ${sampleName}: ${reason} (expected ${formatExpected(failure.expected)}).`,
+      `${passedCount} of ${verification.results.length} passed (${failedCount} failed) · ` +
+      `${isHidden ? 'Hidden test' : 'Test'} ${sampleName} ${reason}${where} ` +
+      `(expected ${formatExpected(failure.expected)}). Press Watch or Step to debug.`,
       'failed',
     );
     els.next.hidden = true;
@@ -777,10 +824,9 @@ function completeTests() {
   renderControls();
 }
 
-function beginRun() {
+function toggleWatch() {
   if (playback !== null) {
     stopPlayback();
-    setResult('Paused.');
     renderControls();
     return;
   }
@@ -789,13 +835,6 @@ function beginRun() {
     renderRun();
   }
   const speed = speeds[speedIndex];
-  if (speed.ms === 0) {
-    run.finish();
-    renderRun(null, false, false);
-    completeTests();
-    return;
-  }
-  setResult('Running selected tape…');
   playback = setInterval(() => {
     if (run.state.steps >= speed.maxAnim) {
       run.finish();
@@ -803,7 +842,10 @@ function beginRun() {
     } else {
       renderRun(run.step(), true);
     }
-    if (run.state.status !== 'running') completeTests();
+    if (run.state.status !== 'running') {
+      stopPlayback();
+      renderControls();
+    }
   }, speed.ms);
   renderControls();
 }
@@ -921,8 +963,16 @@ function eventCell(event) {
 function renderTimer() {
   if (!level?.date) return;
   const record = progress[level.id];
-  const seconds = Math.floor(Math.max(0, record.elapsed ?? Date.now() - record.startedAt) / 1000);
-  els.elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  const elapsed = record.bestElapsed ?? record.elapsed ?? Math.max(0, Date.now() - record.startedAt);
+  els.elapsed.textContent = formatClock(elapsed);
+  if (Number.isInteger(record.bestParts)) {
+    const partsLabel = record.bestParts + (record.bestParts === 1 ? ' part' : ' parts');
+    const timeLabel = Number.isFinite(record.bestElapsed) ? ' · ' + formatClock(record.bestElapsed) : '';
+    els['daily-best'].textContent = 'Best: ' + partsLabel + timeLabel;
+    els['daily-best'].hidden = false;
+  } else {
+    els['daily-best'].hidden = true;
+  }
 }
 
 function cellAtPoint(clientX, clientY) {
@@ -1469,11 +1519,16 @@ document.addEventListener('keydown', event => {
       redo();
       return;
     }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      runTests();
+      return;
+    }
   }
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key === ' ' && !event.target?.closest?.('a, button:not(.cell)')) {
     event.preventDefault();
-    beginRun();
+    toggleWatch();
     return;
   }
   if (event.key === 'Escape') {
@@ -1491,7 +1546,10 @@ document.addEventListener('keydown', event => {
   const index = Number(event.key) - 1;
   if (available[index]) selectTool(available[index].kind);
   const key = event.key.toLowerCase();
-  if (key === 'r') {
+  if (key === 't' && !event.shiftKey) {
+    event.preventDefault();
+    runTests();
+  } else if (key === 'r') {
     event.preventDefault();
     rotateAction(event.shiftKey);
   } else if (key === 'f') {
@@ -1523,7 +1581,8 @@ els['mirror-tile'].addEventListener('click', () => {
   if (readerSymbols[tile?.kind]) applyPart(focused, { ...tile, mirrored: !tile.mirrored });
 });
 els['mirror-next'].addEventListener('click', () => mirrorAction(true));
-els.run.addEventListener('click', beginRun);
+els.run.addEventListener('click', runTests);
+els.watch.addEventListener('click', toggleWatch);
 els.step.addEventListener('click', stepRun);
 els.speed.addEventListener('click', () => {
   speedIndex = (speedIndex + 1) % speeds.length;

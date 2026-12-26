@@ -440,29 +440,38 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
     win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 5, clientX: 120, clientY: 100 }));
   }
 
-  // Cycle speed to instant (⚡) and press Space to run tests immediately!
+  // Press T to run ALL tests instantaneously (without stepping through animation)!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 't' }));
+
+  // Hidden failing case (starts with R) is immediately caught, appended with .hidden-failure badge, AND auto-loaded!
+  assert.equal(doc.getElementById('failure').hidden, false, 'Hidden failing case caught instantly by T');
+  assert.match(doc.getElementById('result').textContent, /Hidden test ".*R.*".*ran back into inlet at row 1, col 4/);
+  const hiddenRow = doc.getElementById('cases').querySelector('.hidden-failure');
+  assert.ok(hiddenRow, 'Hidden failing case appended and highlighted in #cases');
+  assert.match(hiddenRow.textContent, /Hidden/);
+  assert.equal(hiddenRow.getAttribute('aria-pressed'), 'true', 'Hidden failing tape auto-loaded for debugging');
+
+  // Toggle Watch speed (1× -> 4×) and press Space to watch ONLY the selected failing tape step by step!
   assert.equal(doc.getElementById('speed').textContent, '1×');
   doc.getElementById('speed').click();
   assert.equal(doc.getElementById('speed').textContent, '4×');
-  doc.getElementById('speed').click();
-  assert.equal(doc.getElementById('speed').textContent, '⚡');
   doc.dispatchEvent(new MiniEvent('keydown', { key: ' ' }));
-
-  // Inline failure summary shows the exact failing case & reason immediately!
-  assert.equal(doc.getElementById('failure').hidden, false, 'Failing case (starts with R) caught instantly');
-  assert.match(doc.getElementById('result').textContent, /ran back into inlet/);
-
-  doc.getElementById('failure').click();
-  doc.getElementById('step').click();
-  doc.getElementById('step').click();
+  assert.match(doc.getElementById('watch').textContent, /Pause/);
+  await new Promise(resolve => setTimeout(resolve, 140));
   assert.match(
     doc.getElementById('move-detail').textContent,
     /ran back into the inlet \(the inlet is a one-way entrance, not a belt\)/,
   );
+  assert.match(doc.getElementById('watch').textContent, /Watch/, 'Watch stops cleanly when tape finishes');
 
-  // 4. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
-  cells()[idx(3, 1, 7)].dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
-  assert.match(doc.getElementById('selected-cell').textContent, /B\/R reader/);
+  // 4. Daily challenge tracks fewest parts (primary) and elapsed time (secondary).
+  doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  assert.equal(doc.getElementById('daily-meta').hidden, false);
+  assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
+
+  // 5. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
+  const firstCell = cells()[0];
+  firstCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
   assert.equal(doc.getElementById('hover-tip').hidden, true, 'Board hover never opens floating tooltip');
 
   doc.dispatchEvent(new MiniEvent('pointerover', { target: doc.getElementById('undo'), pointerType: 'mouse' }));
