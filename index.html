@@ -66,6 +66,7 @@
             <span class="dimensions" id="dimensions"></span>
           </div>
           <div class="board-actions">
+            <button type="button" id="reset-zoom" class="action-pill" data-tip="Reset board zoom to 1×" hidden>1× ↺</button>
             <button type="button" id="guide-toggle" class="action-pill" aria-expanded="false" aria-controls="guide-panel" data-tip="Show or hide the quick-start guide and part rules for this puzzle.">? <span>Guide</span></button>
             <button type="button" id="undo" class="action-pill" data-tip="Undo last board change (Shortcut: Z or Ctrl/Cmd + Z)">↶ <span>Undo</span> <kbd>Z</kbd></button>
             <button type="button" id="redo" class="action-pill" data-tip="Redo board change (Shortcut: Y, Shift + Z, or Ctrl/Cmd + Shift + Z)">↷ <span>Redo</span> <kbd>Y</kbd></button>
@@ -116,9 +117,13 @@
         <section class="panel tool-panel" aria-labelledby="tools-title">
           <div class="side-heading">
             <h2 id="tools-title">Parts</h2>
-            <button type="button" id="rotate" class="quiet-button" data-tip="Rotate the next part you place or drag 90° clockwise (Shortcut: R)">Rotate next <kbd>R</kbd></button>
+            <div class="tool-panel-actions">
+              <button type="button" id="rotate" class="quiet-button" data-tip="Rotate the next part you place or drag 90° clockwise (Shortcut: R)">Rotate next <kbd>R</kbd></button>
+              <button type="button" id="mobile-run" class="mobile-run-button">✓ Run</button>
+            </div>
           </div>
           <div id="tools" class="tools" role="group" aria-label="Select or drag part"></div>
+          <div id="touch-intent" class="touch-intent" aria-live="polite"></div>
           <p id="placement-direction" class="placement-direction"></p>
           <div id="reader-help" class="reader-help" hidden>
             <p id="reader-rule"></p>
@@ -178,5 +183,6 @@
   <div id="hover-tip" class="hover-tip" role="tooltip" hidden></div>
   <div id="cursor-badge" class="cursor-badge" aria-hidden="true" hidden></div>
   <div id="drag-ghost" class="drag-ghost" aria-hidden="true" hidden></div>
+  <div id="morph-menu" class="morph-menu" role="menu" aria-label="Convert tile" hidden></div>
 </body>
 </html>

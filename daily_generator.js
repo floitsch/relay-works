@@ -1,6 +1,5 @@
 // Copyright (C) 2026 Florian Loitsch.
 
-import { deltas, portAt } from './engine.js';
 import { solveLayout } from './planar_solver.js';
 
 export const dailyTiers = ['normal', 'difficult'];
@@ -1075,7 +1074,160 @@ function makeDifficultBranchingDispatch(rng) {
   };
 }
 
-// ---------- Board Geometry & Obstacle Wall Generation ----------
+function makeNormalBinaryOutput(rng) {
+  const variant = pick(rng, ['mul2', 'mul4', 'mul8', 'mul2plus1', 'mul4plus1', 'mul4plus3']);
+  const specs = {
+    mul2: { suffix: 'R', desc: 'multiply the binary number by 2', title: 'Binary ×2' },
+    mul4: { suffix: 'RR', desc: 'multiply the binary number by 4', title: 'Binary ×4' },
+    mul8: { suffix: 'RRR', desc: 'multiply the binary number by 8', title: 'Binary ×8' },
+    mul2plus1: { suffix: 'B', desc: 'multiply the binary number by 2 and add 1 (2x + 1)', title: 'Binary 2x + 1' },
+    mul4plus1: { suffix: 'RB', desc: 'multiply the binary number by 4 and add 1 (4x + 1)', title: 'Binary 4x + 1' },
+    mul4plus3: { suffix: 'BB', desc: 'multiply the binary number by 4 and add 3 (4x + 3)', title: 'Binary 4x + 3' },
+  }[variant];
+
+  const tools = ['belt'];
+  for (const ch of specs.suffix) {
+    const w = writeTileFor[ch];
+    if (!tools.includes(w)) tools.push(w);
+  }
+  const nodes = [...specs.suffix].map((ch, i) => ({
+    id: 'w' + i,
+    kind: writeTileFor[ch],
+    out: i + 1 < specs.suffix.length ? 'w' + (i + 1) : 'exit',
+  }));
+  const solve = tape => tape + specs.suffix;
+  return {
+    family: 'binary-output',
+    title: specs.title,
+    description: `OUTPUT: Reading B (blue) as 1 and R (red) as 0 (empty = 0), ${specs.desc}!`,
+    hint: `In binary, shifting left by appending R (0) multiplies by 2; appending B (1) computes 2x + 1.`,
+    tools,
+    binaryOutput: true,
+    solve,
+    graph: { entry: 'w0', nodes },
+    samples: pickSamples(solve, baseDailyCases, ['B', 'BR', 'BB', 'R', 'BRB']),
+  };
+}
+
+function makeDifficultBinaryOutput(rng) {
+  const variant = pick(rng, ['guardedShift', 'guardedShift', 'stripZeros', 'guardedNot']);
+
+  if (variant === 'guardedShift') {
+    const guard = pick(rng, ['oddB', 'evenB', 'evenLen', 'oddLen']);
+    const op = pick(rng, ['mul2', 'mul4', 'mul2plus1']);
+    const guardMeta = {
+      oddB: { text: 'an odd number of 1s (B)', check: t => ([...t].filter(c => c === 'B').length % 2) === 1, flipOn: 'B', acceptStart: false },
+      evenB: { text: 'an even number of 1s (B)', check: t => ([...t].filter(c => c === 'B').length % 2) === 0, flipOn: 'B', acceptStart: true },
+      evenLen: { text: 'an even number of bits', check: t => (t.length % 2) === 0, flipOn: 'BR', acceptStart: true },
+      oddLen: { text: 'an odd number of bits', check: t => (t.length % 2) === 1, flipOn: 'BR', acceptStart: false },
+    }[guard];
+    const opMeta = {
+      mul2: { suffix: 'R', desc: 'multiply by 2', title: 'Guarded binary ×2' },
+      mul4: { suffix: 'RR', desc: 'multiply by 4', title: 'Guarded binary ×4' },
+      mul2plus1: { suffix: 'B', desc: 'compute 2x + 1', title: 'Guarded 2x + 1' },
+    }[op];
+    const nextState = (state, ch) => (guardMeta.flipOn.includes(ch) ? (state === 'q0' ? 'q1' : 'q0') : state);
+    const acceptState = guardMeta.acceptStart ? 'q0' : 'q1';
+    const solve = tape => (guardMeta.check(tape) ? tape + opMeta.suffix : null);
+    const nodes = [
+      { id: 'wG', kind: 'writeG', out: 'q0' },
+      { id: 'q0', kind: 'reader', a: 'w0B', b: 'w0R', straight: acceptState === 'q0' ? 's' : null },
+      { id: 'q1', kind: 'reader', a: 'w1B', b: 'w1R', straight: acceptState === 'q1' ? 's' : null },
+      { id: 'w0B', kind: 'writeB', out: nextState('q0', 'B') },
+      { id: 'w0R', kind: 'writeR', out: nextState('q0', 'R') },
+      { id: 'w1B', kind: 'writeB', out: nextState('q1', 'B') },
+      { id: 'w1R', kind: 'writeR', out: nextState('q1', 'R') },
+      { id: 's', kind: 'readerGY', a: 'wOut0', b: null, straight: null },
+      ...[...opMeta.suffix].map((ch, i) => ({
+        id: 'wOut' + i,
+        kind: writeTileFor[ch],
+        out: i + 1 < opMeta.suffix.length ? 'wOut' + (i + 1) : 'exit',
+      })),
+    ];
+    return {
+      family: 'binary-guarded-shift',
+      title: opMeta.title,
+      description: `OUTPUT: Reading B (blue) as 1 and R (red) as 0, accept ONLY binary numbers with ${guardMeta.text}, and ${opMeta.desc}! Reject all other tapes.`,
+      hint: 'Append a G marker and cycle the tape between two parity readers rewriting every bit. Only the matching parity reader strips G and appends the result bits.',
+      tools: ['belt', 'reader', 'readerGY', 'writeB', 'writeR', 'writeG'],
+      extended: true,
+      binaryOutput: true,
+      solve,
+      graph: { entry: 'wG', nodes },
+      samples: pickSamples(solve, baseDailyCases, ['B', 'BR', 'BB', 'R', 'BRB', '']),
+    };
+  }
+
+  if (variant === 'stripZeros') {
+    const mul2 = rng() < 0.5;
+    const solve = tape => {
+      const stripped = tape.replace(/^R+/, '');
+      return stripped ? (mul2 ? stripped + 'R' : stripped) : null;
+    };
+    return {
+      family: 'binary-canonical',
+      title: mul2 ? 'Binary trim & ×2' : 'Binary trim',
+      description: mul2
+        ? 'OUTPUT: Reading B (blue) as 1 and R (red) as 0, accept ONLY positive (> 0) binary numbers, strip all leading zeros (R), and multiply by 2! Reject zero and empty tapes.'
+        : 'OUTPUT: Reading B (blue) as 1 and R (red) as 0, accept ONLY positive (> 0) binary numbers and strip all leading zeros (R) from the front! Reject zero and empty tapes.',
+      hint: 'Append a G end-marker, drop leading Rs in a loop until the first B arrives, rewrite that B and copy the rest until G returns, then strip G.',
+      tools: ['belt', 'reader', 'readerGY', 'writeB', 'writeR', 'writeG'],
+      extended: true,
+      solve,
+      graph: {
+        entry: 'wG',
+        nodes: [
+          { id: 'wG', kind: 'writeG', out: 'qLead' },
+          { id: 'qLead', kind: 'reader', a: 'wFirstB', b: 'qLead', straight: null },
+          { id: 'wFirstB', kind: 'writeB', out: 'qCopy' },
+          { id: 'qCopy', kind: 'reader', a: 'wB', b: 'wR', straight: 'sDone' },
+          { id: 'wB', kind: 'writeB', out: 'qCopy' },
+          { id: 'wR', kind: 'writeR', out: 'qCopy' },
+          { id: 'sDone', kind: 'readerGY', a: mul2 ? 'wMul' : 'exit', b: null, straight: null },
+          ...(mul2 ? [{ id: 'wMul', kind: 'writeR', out: 'exit' }] : []),
+        ],
+      },
+      samples: pickSamples(solve, baseDailyCases, ['RRBR', 'RBB', 'B', 'RRR', '']),
+    };
+  }
+
+  // guardedNot: bitwise NOT (1s complement) on binary numbers matching a parity/length guard.
+  const guard = pick(rng, ['oddB', 'evenB', 'evenLen', 'oddLen']);
+  const guardMeta = {
+    oddB: { text: 'an odd number of 1s (B)', check: t => ([...t].filter(c => c === 'B').length % 2) === 1, flipOn: 'B', acceptStart: false },
+    evenB: { text: 'an even number of 1s (B)', check: t => ([...t].filter(c => c === 'B').length % 2) === 0, flipOn: 'B', acceptStart: true },
+    evenLen: { text: 'an even number of bits', check: t => (t.length % 2) === 0, flipOn: 'BR', acceptStart: true },
+    oddLen: { text: 'an odd number of bits', check: t => (t.length % 2) === 1, flipOn: 'BR', acceptStart: false },
+  }[guard];
+  const nextState = (state, ch) => (guardMeta.flipOn.includes(ch) ? (state === 'q0' ? 'q1' : 'q0') : state);
+  const acceptState = guardMeta.acceptStart ? 'q0' : 'q1';
+  const solve = tape => (guardMeta.check(tape) ? [...tape].map(c => (c === 'B' ? 'R' : 'B')).join('') : null);
+  return {
+    family: 'binary-not',
+    title: 'Bitwise NOT',
+    description: `OUTPUT: Reading B (blue) as 1 and R (red) as 0, accept ONLY binary numbers with ${guardMeta.text}, and output their bitwise NOT (flip every 1↔0)! Reject all other tapes.`,
+    hint: 'Append a G marker and cycle the tape between two parity readers writing the opposite bit. Only the matching parity reader strips G to the outlet.',
+    tools: ['belt', 'reader', 'readerGY', 'writeB', 'writeR', 'writeG'],
+    extended: true,
+    solve,
+    graph: {
+      entry: 'wG',
+      nodes: [
+        { id: 'wG', kind: 'writeG', out: 'q0' },
+        { id: 'q0', kind: 'reader', a: 'w0R', b: 'w0B', straight: acceptState === 'q0' ? 's' : null },
+        { id: 'q1', kind: 'reader', a: 'w1R', b: 'w1B', straight: acceptState === 'q1' ? 's' : null },
+        { id: 'w0R', kind: 'writeR', out: nextState('q0', 'B') },
+        { id: 'w0B', kind: 'writeB', out: nextState('q0', 'R') },
+        { id: 'w1R', kind: 'writeR', out: nextState('q1', 'B') },
+        { id: 'w1B', kind: 'writeB', out: nextState('q1', 'R') },
+        { id: 's', kind: 'readerGY', a: 'exit', b: null, straight: null },
+      ],
+    },
+    samples: pickSamples(solve, baseDailyCases, ['B', 'BR', 'BB', 'R', 'BRB', '']),
+  };
+}
+
+// ---------- Board Geometry ----------
 
 function pickPortLayout(rng, width, height) {
   const midX = Math.floor(width / 2);
@@ -1092,87 +1244,6 @@ function pickPortLayout(rng, width, height) {
   return pick(rng, layouts);
 }
 
-function generateWallCandidates(rng, width, height, start, exit, tier) {
-  const roll = rng();
-  if (roll < 0.28) return []; // Open board on ~28% of days for variety.
-
-  const startStepX = start.x + deltas[start.direction][0];
-  const startStepY = start.y + deltas[start.direction][1];
-  const forbidden = new Set([
-    `${start.x},${start.y}`,
-    `${exit.x},${exit.y}`,
-    `${startStepX},${startStepY}`,
-  ]);
-  // Also keep exit's immediate neighbors open so exit isn't accidentally walled off.
-  for (const [dx, dy] of deltas) {
-    forbidden.add(`${exit.x + dx},${exit.y + dy}`);
-  }
-
-  const walls = [];
-  const addWall = (x, y) => {
-    if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) return;
-    const key = `${x},${y}`;
-    if (forbidden.has(key)) return;
-    if (walls.some(w => w.x === x && w.y === y)) return;
-    walls.push({ x, y });
-  };
-
-  const midX = Math.floor(width / 2);
-  const midY = Math.floor(height / 2);
-  const style = pick(rng, ['pillar', 'baffles', 'bar', 'blocks']);
-
-  if (style === 'pillar') {
-    const ox = midX + (rng() < 0.5 ? -1 : 0);
-    const oy = midY + (rng() < 0.5 ? -1 : 0);
-    addWall(ox, oy);
-    addWall(ox + 1, oy);
-    addWall(ox, oy + 1);
-    if (tier === 'difficult' || rng() < 0.5) addWall(ox + 1, oy + 1);
-  } else if (style === 'baffles') {
-    const x1 = Math.max(2, Math.floor(width / 3));
-    const x2 = Math.min(width - 3, Math.floor((2 * width) / 3));
-    addWall(x1, 2);
-    addWall(x1, 3);
-    addWall(x2, height - 3);
-    addWall(x2, height - 4);
-  } else if (style === 'bar') {
-    if (rng() < 0.5) {
-      addWall(midX, midY - 1);
-      addWall(midX, midY);
-      addWall(midX, midY + 1);
-    } else {
-      addWall(midX - 1, midY);
-      addWall(midX, midY);
-      addWall(midX + 1, midY);
-    }
-  } else {
-    const count = tier === 'difficult' ? 4 : 3;
-    for (let i = 0; i < count * 3 && walls.length < count; i++) {
-      const x = 2 + Math.floor(rng() * (width - 4));
-      const y = 2 + Math.floor(rng() * (height - 4));
-      addWall(x, y);
-    }
-  }
-  return walls;
-}
-
-function nonInterferingWalls(rng, level, witnessBoard, maxWalls = 3) {
-  const startStepX = level.start.x + deltas[level.start.direction][0];
-  const startStepY = level.start.y + deltas[level.start.direction][1];
-  const candidates = [];
-  for (let y = 1; y < level.height - 1; y++) {
-    for (let x = 1; x < level.width - 1; x++) {
-      if (portAt(level, x, y)) continue;
-      if (x === startStepX && y === startStepY) continue;
-      if (witnessBoard[y * level.width + x]) continue;
-      // Keep exit's neighbors free.
-      if (Math.abs(x - level.exit.x) + Math.abs(y - level.exit.y) <= 1) continue;
-      candidates.push({ x, y });
-    }
-  }
-  return shuffle(rng, candidates).slice(0, maxWalls);
-}
-
 // ---------- Public Daily Generator ----------
 
 const normalFactories = [
@@ -1182,62 +1253,53 @@ const normalFactories = [
   makeNormalPrefixDispatch,
   makeNormalColorTransform,
   makeNormalWrapRotate,
+  makeNormalBinaryOutput,
 ];
 
 const difficultFactories = [
   makeDifficultComposedDfa,
   makeDifficultGuardRewrite,
   makeDifficultBinary,
+  makeDifficultBinaryOutput,
   makeDifficultComposedDfa,
   makeDifficultBranchingDispatch,
 ];
 
 export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
   if (!dailyTiers.includes(tier)) return null;
-  const rng = createSeededRng(`relay-works-daily-v2:${tier}:${date}`);
+  const seedBase = `relay-works-daily-v2:${tier}:${date}`;
+  const casesRng = createSeededRng(`${seedBase}:cases`);
   const factories = tier === 'difficult' ? difficultFactories : normalFactories;
   const width = tier === 'difficult' ? 13 : 11;
   const height = tier === 'difficult' ? 11 : 9;
 
   // Deterministic anti-repetition: rotate starting family by day index so consecutive days vary cleanly.
   const dayNum = Math.floor(new Date(date + 'T00:00:00Z').getTime() / 86_400_000);
-  const startOffset = ((dayNum * (tier === 'difficult' ? 3 : 5)) % factories.length + factories.length) % factories.length;
+  const startOffset = ((dayNum * (tier === 'difficult' ? 5 : 4)) % factories.length + factories.length) % factories.length;
 
   const extraTapes = Array.from({ length: 10 }, (_, i) =>
-    Array.from({ length: 7 + (i % 6) }, () => (rng() < 0.5 ? 'B' : 'R')).join(''));
+    Array.from({ length: 7 + (i % 6) }, () => (casesRng() < 0.5 ? 'B' : 'R')).join(''));
   const cases = [...baseDailyCases, ...extraTapes];
 
   for (let attempt = 0; attempt < 16; attempt++) {
+    const attemptRng = createSeededRng(`${seedBase}:attempt:${attempt}`);
     const factory = factories[(startOffset + attempt) % factories.length];
-    const spec = factory(rng);
+    const spec = factory(attemptRng);
     if (!spec || !spec.graph) continue;
 
-    const ports = pickPortLayout(rng, width, height);
-    const candidateWalls = generateWallCandidates(rng, width, height, ports.start, ports.exit, tier);
-
-    // 1. Try solving directly around the generated obstacle walls.
-    const walledLevel = {
+    const ports = pickPortLayout(attemptRng, width, height);
+    const openLevel = {
       width,
       height,
       start: ports.start,
       exit: ports.exit,
-      walls: candidateWalls,
+      walls: [],
     };
-    let witness = solveLayout(walledLevel, spec.graph, rng, {
-      maxAttempts: candidateWalls.length ? 8 : 14,
+    const solverRng = createSeededRng(`${seedBase}:solve:${attempt}`);
+    const witness = solveLayout(openLevel, spec.graph, solverRng, {
+      maxAttempts: 20,
       maxSolutions: 1,
     });
-    let finalWalls = candidateWalls;
-
-    // 2. If walls were too tight, solve on the open board and optionally place non-interfering walls.
-    if (!witness && candidateWalls.length > 0) {
-      const openLevel = { width, height, start: ports.start, exit: ports.exit, walls: [] };
-      witness = solveLayout(openLevel, spec.graph, rng, { maxAttempts: 12, maxSolutions: 1 });
-      if (witness) {
-        finalWalls = nonInterferingWalls(rng, openLevel, witness, tier === 'difficult' ? 3 : 2);
-      }
-    }
-
     if (!witness) continue;
 
     const puzzle = {
@@ -1251,9 +1313,10 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
       height,
       start: ports.start,
       exit: ports.exit,
-      walls: finalWalls,
+      walls: [],
       tools: spec.tools,
       extended: Boolean(spec.extended),
+      binaryOutput: Boolean(spec.binaryOutput),
       samples: spec.samples,
       cases,
       solve: spec.solve,
@@ -1263,7 +1326,7 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
   }
 
   // Unreachable fallback (guaranteed simple open circuit if every attempt somehow missed).
-  const fallback = makeNormalDfaCount(rng);
+  const fallback = makeNormalDfaCount(createSeededRng(`${seedBase}:fallback`));
   return {
     id: `daily-v2-${tier}-${date}`,
     date,
@@ -1278,6 +1341,7 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
     walls: [],
     tools: fallback.tools,
     extended: false,
+    binaryOutput: false,
     samples: fallback.samples,
     cases,
     solve: fallback.solve,

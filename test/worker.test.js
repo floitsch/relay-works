@@ -96,6 +96,8 @@ test('worker helpers validate puzzle IDs, player IDs, nicknames, and guest names
   assert.equal(resolvePuzzle('daily-v1-2026-06-15')?.date, '2026-06-15');
   assert.equal(resolvePuzzle('daily-v2-normal-2026-06-15')?.tier, 'normal');
   assert.equal(resolvePuzzle('daily-v2-difficult-2026-06-15')?.tier, 'difficult');
+  assert.equal(resolvePuzzle('daily-v2-normal-2099-01-01'), null, 'Future normal daily rejected');
+  assert.equal(resolvePuzzle('daily-v2-difficult-2099-01-01'), null, 'Future difficult daily rejected');
   assert.equal(resolvePuzzle('challenge-v1-standard-00000000')?.difficulty, 'standard');
   assert.equal(resolvePuzzle('nonexistent-puzzle'), null);
   assert.equal(validPlayerId('a'.repeat(32)), true);

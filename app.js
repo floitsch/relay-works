@@ -76,6 +76,15 @@ let failure = null;
 let copyRequest = 0;
 let leaderboardRequest = 0;
 let latestLeaderboard = null;
+let boardZoom = 1;
+let boardPanX = 0;
+let boardPanY = 0;
+const activeTouches = new Map();
+let multiTouch = null;
+let lastTouchEdit = null;
+let holdTimer = null;
+let holdPointerId = null;
+let morphIndex = null;
 
 function ensurePlayerId() {
   if (typeof progress._playerId === 'string' && /^[0-9a-f]{32}$/.test(progress._playerId)) {
@@ -160,7 +169,13 @@ function route() {
   if (url.searchParams.has('daily')) {
     const rawDaily = url.searchParams.get('daily');
     const tier = (url.searchParams.get('tier') === 'difficult' || rawDaily === 'difficult') ? 'difficult' : 'normal';
-    return dailyFor(rawDaily, tier) ?? dailyFor(utcDate(), tier);
+    const matched = dailyFor(rawDaily, tier);
+    if (matched) return matched;
+    const today = dailyFor(utcDate(), tier);
+    if (rawDaily && rawDaily !== 'difficult') {
+      window.history?.replaceState?.(null, '', dailyHref(today.date, tier));
+    }
+    return today;
   }
   const contract = contracts.find(puzzle => puzzle.id === url.searchParams.get('puzzle'));
   if (contract) return contract;
@@ -207,6 +222,12 @@ function openLevel(puzzle) {
   copyRequest++;
   hideTip();
   hideCursorBadge();
+  closeMorphMenu();
+  cancelHold();
+  activeTouches.clear();
+  multiTouch = null;
+  lastTouchEdit = null;
+  resetBoardZoom();
   hoveredCell = null;
   previewCells = [];
   selection = null;
@@ -533,6 +554,148 @@ function updateToolDetails() {
     });
     els['reader-ports'].replaceChildren(...outputs);
   }
+  updateTouchIntent();
+}
+
+function updateTouchIntent(temporaryNote = '') {
+  if (temporaryNote) {
+    els['touch-intent'].textContent = temporaryNote;
+    return;
+  }
+  if (stampActive && clipboard) {
+    els['touch-intent'].textContent = `Stamp (${clipboard.items.length} parts) · Tap board to place · Pinch zoom · 2-finger tap undo`;
+    return;
+  }
+  if (tool === 'belt') {
+    els['touch-intent'].textContent = `Belt ${arrows[direction]} · Drag draws · Tap belt rotates · Tap other selects · Hold morphs`;
+  } else if (readerSymbols[tool]) {
+    els['touch-intent'].textContent = `${shortPartName(tool)} ${arrows[direction]}${mirrored ? ' ⇄' : ''} · Tap/drag aims · Tap same rotates · Hold morphs`;
+  } else if (tool.startsWith('write')) {
+    els['touch-intent'].textContent = `${shortPartName(tool)} ${arrows[direction]} · Tap/drag aims · Tap same rotates · Hold morphs`;
+  } else if (tool === 'erase') {
+    els['touch-intent'].textContent = 'Eraser · Tap or drag tiles to remove · 2-finger tap undo';
+  } else {
+    const selCount = selectedTileIndices().length;
+    els['touch-intent'].textContent = selCount > 1
+      ? `Selected ${selCount} parts · Drag to move · Or tap Rotate / Flip / Copy below`
+      : 'Select · Tap tile to select/rotate · Drag tile to move · Hold morphs · 2-finger tap undo';
+  }
+}
+
+function applyBoardTransform() {
+  const wrap = boardElement.parentElement;
+  if (boardZoom <= 1.01) {
+    boardZoom = 1;
+    boardPanX = 0;
+    boardPanY = 0;
+    boardElement.style.transform = '';
+    wrap?.classList?.remove?.('is-zoomed');
+    els['reset-zoom'].hidden = true;
+    return;
+  }
+  const w = boardElement.offsetWidth || 360;
+  const h = boardElement.offsetHeight || 300;
+  const minX = -Math.max(0, w * (boardZoom - 1));
+  const minY = -Math.max(0, h * (boardZoom - 1));
+  boardPanX = Math.max(minX, Math.min(0, boardPanX));
+  boardPanY = Math.max(minY, Math.min(0, boardPanY));
+  boardElement.style.transform = `translate(${Math.round(boardPanX)}px, ${Math.round(boardPanY)}px) scale(${boardZoom.toFixed(3)})`;
+  wrap?.classList?.add?.('is-zoomed');
+  els['reset-zoom'].textContent = boardZoom.toFixed(1) + '× ↺';
+  els['reset-zoom'].hidden = false;
+}
+
+function resetBoardZoom() {
+  boardZoom = 1;
+  boardPanX = 0;
+  boardPanY = 0;
+  applyBoardTransform();
+}
+
+function cancelHold() {
+  if (holdTimer !== null) {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+  holdPointerId = null;
+}
+
+function closeMorphMenu() {
+  if (morphIndex !== null && buttons[morphIndex]) {
+    buttons[morphIndex].classList.remove('morph-target');
+  }
+  morphIndex = null;
+  els['morph-menu'].hidden = true;
+}
+
+function openMorphMenu(index, clientX, clientY) {
+  cancelHold();
+  if (multiTouch) return;
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  if (isBlocked(x, y)) return;
+
+  // Stop any in-progress single-finger drag/aim so lifting finger does not alter the tile.
+  drawing = null;
+  aiming = null;
+  tileDrag = null;
+  marquee = null;
+  clearDragVisuals();
+
+  closeMorphMenu();
+  morphIndex = index;
+  setFocus(index);
+  buttons[index]?.classList.add('morph-target');
+
+  const current = board[index];
+  const keepDir = current?.direction ?? direction;
+  const keepMirrored = Boolean(current?.mirrored ?? mirrored);
+  const items = [];
+
+  for (const def of availableTools()) {
+    if (def.kind === 'erase' || def.kind === 'select') continue;
+    const item = button('', 'morph-item' + (current?.kind === def.kind ? ' active' : ''));
+    item.dataset.morphKind = def.kind;
+    item.append(mark(def.kind, keepDir, readerSymbols[def.kind] ? keepMirrored : false));
+    const label = document.createElement('span');
+    label.textContent = shortPartName(def.kind);
+    item.append(label);
+    item.addEventListener('click', () => {
+      const next = { kind: def.kind, direction: keepDir };
+      if (readerSymbols[def.kind] && keepMirrored) next.mirrored = true;
+      applyPart(index, next);
+      closeMorphMenu();
+    });
+    items.push(item);
+  }
+
+  if (current && readerSymbols[current.kind]) {
+    const flipBtn = button('⇄ Flip', 'morph-item');
+    flipBtn.dataset.morphAction = 'flip';
+    flipBtn.addEventListener('click', () => {
+      applyPart(index, { ...current, mirrored: !current.mirrored });
+      closeMorphMenu();
+    });
+    items.push(flipBtn);
+  }
+
+  if (current) {
+    const eraseBtn = button('× Erase', 'morph-item danger');
+    eraseBtn.dataset.morphAction = 'erase';
+    eraseBtn.addEventListener('click', () => {
+      applyPart(index, null);
+      closeMorphMenu();
+    });
+    items.push(eraseBtn);
+  }
+
+  const menu = els['morph-menu'];
+  menu.replaceChildren(...items);
+  menu.hidden = false;
+  const left = Math.max(8, Math.min((window.innerWidth || 390) - 310, Math.round((clientX ?? 160) - 140)));
+  const top = Math.max(12, Math.round((clientY ?? 220) - 115));
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
 }
 
 function toolTipText(definition, shortcut) {
@@ -1828,7 +1991,44 @@ function advanceBeltStroke(nx, ny) {
 boardElement.addEventListener('pointerdown', event => {
   const index = eventCell(event);
   if (index === null) return;
-  if (event.pointerType !== 'touch') lastPointerPos = { x: event.clientX, y: event.clientY };
+  closeMorphMenu();
+
+  if (event.pointerType === 'touch') {
+    activeTouches.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+    });
+    if (activeTouches.size >= 2) {
+      event.preventDefault();
+      cancelHold();
+      cancelDrag(false);
+      // Roll back an accidental stray single-finger placement if finger 2 landed right after finger 1.
+      if (lastTouchEdit && Date.now() - lastTouchEdit.at < 260 && history.length > lastTouchEdit.historyLen) {
+        while (history.length > lastTouchEdit.historyLen) {
+          board = history.pop();
+        }
+        for (const idx of board.keys()) renderCell(idx);
+        saveBoard();
+        lastTouchEdit = null;
+      }
+      const [p1, p2] = [...activeTouches.values()];
+      multiTouch = {
+        startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        startZoom: boardZoom,
+        startMidX: (p1.x + p2.x) / 2,
+        startMidY: (p1.y + p2.y) / 2,
+        startPanX: boardPanX,
+        startPanY: boardPanY,
+        startedAt: Date.now(),
+        maxMove: 0,
+      };
+      return;
+    }
+  } else {
+    lastPointerPos = { x: event.clientX, y: event.clientY };
+  }
 
   if (event.button === 1) {
     event.preventDefault();
@@ -1868,6 +2068,16 @@ boardElement.addEventListener('pointerdown', event => {
 
   const x = index % level.width;
   const y = Math.floor(index / level.width);
+
+  if (event.pointerType === 'touch' && !isBlocked(x, y)) {
+    lastTouchEdit = { pointerId: event.pointerId, at: Date.now(), historyLen: history.length };
+    cancelHold();
+    holdPointerId = event.pointerId;
+    const hx = event.clientX;
+    const hy = event.clientY;
+    holdTimer = setTimeout(() => openMorphMenu(index, hx, hy), 340);
+    holdTimer?.unref?.();
+  }
 
   if (event.shiftKey) {
     setFocus(index);
@@ -2000,7 +2210,37 @@ boardElement.addEventListener('pointerdown', event => {
 });
 
 window.addEventListener('pointermove', event => {
-  if (event.pointerType !== 'touch') {
+  if (event.pointerType === 'touch' && activeTouches.has(event.pointerId)) {
+    const entry = activeTouches.get(event.pointerId);
+    entry.x = event.clientX;
+    entry.y = event.clientY;
+    if (holdPointerId === event.pointerId && Math.hypot(entry.x - entry.startX, entry.y - entry.startY) > 10) {
+      cancelHold();
+    }
+    if (multiTouch && activeTouches.size >= 2) {
+      const [p1, p2] = [...activeTouches.values()];
+      const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const move = Math.max(
+        Math.abs(dist - multiTouch.startDist),
+        Math.hypot(midX - multiTouch.startMidX, midY - multiTouch.startMidY),
+      );
+      if (move > multiTouch.maxMove) multiTouch.maxMove = move;
+      if (multiTouch.maxMove > 10) {
+        const nextZoom = Math.max(1, Math.min(2.6, multiTouch.startZoom * (dist / multiTouch.startDist)));
+        const rect = boardElement.parentElement?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+        const localMidX = multiTouch.startMidX - rect.left;
+        const localMidY = multiTouch.startMidY - rect.top;
+        const ratio = nextZoom / multiTouch.startZoom;
+        boardZoom = nextZoom;
+        boardPanX = (midX - multiTouch.startMidX) + localMidX - (localMidX - multiTouch.startPanX) * ratio;
+        boardPanY = (midY - multiTouch.startMidY) + localMidY - (localMidY - multiTouch.startPanY) * ratio;
+        applyBoardTransform();
+      }
+      return;
+    }
+  } else if (event.pointerType !== 'touch') {
     lastPointerPos = { x: event.clientX, y: event.clientY };
     if (!els['cursor-badge'].hidden) {
       els['cursor-badge'].style.left = Math.round(event.clientX) + 'px';
@@ -2131,7 +2371,24 @@ window.addEventListener('pointerup', event => {
   setTimeout(() => {
     handledPointerClick = false;
     handledContextErase = false;
-  }, 0);
+  }, 0)?.unref?.();
+
+  if (holdPointerId === event.pointerId) cancelHold();
+  if (activeTouches.has(event.pointerId)) {
+    activeTouches.delete(event.pointerId);
+    if (multiTouch) {
+      if (activeTouches.size === 0) {
+        const gesture = multiTouch;
+        multiTouch = null;
+        if (Date.now() - gesture.startedAt < 320 && gesture.maxMove < 14) {
+          undo();
+          updateTouchIntent('Undid last change (2-finger tap)');
+          setTimeout(() => updateTouchIntent(), 1400)?.unref?.();
+        }
+      }
+      return;
+    }
+  }
 
   if (aiming?.id === event.pointerId) {
     aiming = null;
@@ -2265,11 +2522,19 @@ for (const type of ['pointercancel', 'blur']) {
     handledContextErase = false;
     shiftHeld = false;
     overwriteHeld = false;
+    cancelHold();
+    activeTouches.clear();
+    multiTouch = null;
     cancelDrag();
     hideTip();
     hideCursorBadge();
   });
 }
+document.addEventListener('pointerdown', event => {
+  if (!els['morph-menu'].hidden && !els['morph-menu'].contains?.(event.target)) {
+    closeMorphMenu();
+  }
+});
 document.addEventListener('keyup', event => {
   if (event.key === 'Shift' && shiftHeld) {
     shiftHeld = false;
@@ -2391,6 +2656,11 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape') {
     hideTip();
+    if (!els['morph-menu'].hidden) {
+      closeMorphMenu();
+      event.preventDefault();
+      return;
+    }
     if (cancelDrag()) {
       event.preventDefault();
       return;
@@ -2399,6 +2669,7 @@ document.addEventListener('keydown', event => {
       stampActive = false;
       updatePreview();
       updateCursorBadge();
+      updateTouchIntent();
       event.preventDefault();
       return;
     }
@@ -2461,6 +2732,8 @@ els['copy-selection'].addEventListener('click', () => copySelectionToStamp(false
 els['delete-selection'].addEventListener('click', deleteSelection);
 els['mirror-next'].addEventListener('click', () => mirrorAction(true));
 els.run.addEventListener('click', runTests);
+els['mobile-run'].addEventListener('click', runTests);
+els['reset-zoom'].addEventListener('click', resetBoardZoom);
 els.watch.addEventListener('click', toggleWatch);
 els.step.addEventListener('click', stepRun);
 els.speed.addEventListener('click', () => {

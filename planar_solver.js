@@ -10,6 +10,15 @@ function manhattan(ax, ay, bx, by) {
   return Math.abs(ax - bx) + Math.abs(ay - by);
 }
 
+function shuffleList(list, rng) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 function computeGridDistances(level, wallGrid, seedX, seedY) {
   const total = level.width * level.height;
   const dist = new Int16Array(total).fill(-1);
@@ -35,23 +44,84 @@ function computeGridDistances(level, wallGrid, seedX, seedY) {
   return dist;
 }
 
-function nodeExits(node, direction, mirrored) {
-  if (readerSymbols[node.kind]) {
-    const symbols = readerSymbols[node.kind];
-    return [
-      { dir: direction, target: node.straight ?? null },
-      { dir: readerDirection(direction, symbols[0], mirrored, symbols), target: node.a ?? null },
-      { dir: readerDirection(direction, symbols[1], mirrored, symbols), target: node.b ?? null },
-    ];
-  }
-  return [{ dir: direction, target: node.out ?? null }];
-}
-
 function nodeTargets(node) {
   if (readerSymbols[node.kind]) {
     return [node.straight ?? null, node.a ?? null, node.b ?? null].filter(Boolean);
   }
   return node.out ? [node.out] : [];
+}
+
+function contractWriters(graph) {
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const inCount = new Map();
+  for (const node of graph.nodes) inCount.set(node.id, 0);
+  if (graph.entry && inCount.has(graph.entry)) inCount.set(graph.entry, inCount.get(graph.entry) + 1);
+  for (const node of graph.nodes) {
+    for (const target of nodeTargets(node)) {
+      if (inCount.has(target)) inCount.set(target, inCount.get(target) + 1);
+    }
+  }
+
+  const isContractible = id => {
+    const node = byId.get(id);
+    if (!node || readerSymbols[node.kind]) return false;
+    return Boolean(node.out) && inCount.get(id) === 1;
+  };
+
+  function follow(targetId) {
+    const writers = [];
+    let cur = targetId;
+    const seen = new Set();
+    while (cur && isContractible(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      const node = byId.get(cur);
+      writers.push(node.kind);
+      cur = node.out;
+    }
+    return { target: cur ?? null, writers };
+  }
+
+  const entryLink = follow(graph.entry);
+  const nodes = [];
+  for (const node of graph.nodes) {
+    if (isContractible(node.id)) continue;
+    if (readerSymbols[node.kind]) {
+      const s = follow(node.straight);
+      const a = follow(node.a);
+      const b = follow(node.b);
+      nodes.push({
+        id: node.id,
+        kind: node.kind,
+        straight: s.target,
+        straightWriters: s.writers,
+        a: a.target,
+        aWriters: a.writers,
+        b: b.target,
+        bWriters: b.writers,
+      });
+    } else {
+      const o = follow(node.out);
+      nodes.push({
+        id: node.id,
+        kind: node.kind,
+        out: o.target,
+        outWriters: o.writers,
+      });
+    }
+  }
+  return { entry: entryLink.target, entryWriters: entryLink.writers, nodes };
+}
+
+function nodeExits(node, direction, mirrored) {
+  if (readerSymbols[node.kind]) {
+    const symbols = readerSymbols[node.kind];
+    return [
+      { dir: direction, target: node.straight ?? null, writers: node.straightWriters ?? [] },
+      { dir: readerDirection(direction, symbols[0], mirrored, symbols), target: node.a ?? null, writers: node.aWriters ?? [] },
+      { dir: readerDirection(direction, symbols[1], mirrored, symbols), target: node.b ?? null, writers: node.bWriters ?? [] },
+    ];
+  }
+  return [{ dir: direction, target: node.out ?? null, writers: node.outWriters ?? [] }];
 }
 
 function graphMetrics(graph) {
@@ -92,11 +162,19 @@ function graphMetrics(graph) {
   }
 
   const degree = new Map();
-  for (const node of graph.nodes) degree.set(node.id, 0);
+  const inDegree = new Map();
+  for (const node of graph.nodes) {
+    degree.set(node.id, 0);
+    inDegree.set(node.id, 0);
+  }
+  if (graph.entry && inDegree.has(graph.entry)) {
+    inDegree.set(graph.entry, inDegree.get(graph.entry) + 1);
+  }
   for (const node of graph.nodes) {
     for (const target of nodeTargets(node)) {
       degree.set(node.id, (degree.get(node.id) ?? 0) + 1);
       if (degree.has(target)) degree.set(target, degree.get(target) + 1);
+      if (inDegree.has(target)) inDegree.set(target, inDegree.get(target) + 1);
     }
   }
 
@@ -107,23 +185,24 @@ function graphMetrics(graph) {
     return (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0);
   });
 
-  return { byId, distFromStart, distToExit, degree, ordered };
+  return { byId, distFromStart, distToExit, degree, inDegree, ordered };
 }
 
-function routeEdge(level, blockedGrid, board, ownerTarget, rejectGuard, portReservedFor, startX, startY, targetId, targetX, targetY) {
+function routeEdge(level, blockedGrid, board, ownerTarget, rejectGuard, portReservedFor, startX, startY, targetId, targetX, targetY, writers = []) {
   const width = level.width;
   const height = level.height;
   const total = width * height;
+  const minLen = writers.length;
   if (startX < 0 || startY < 0 || startX >= width || startY >= height) return null;
-  if (startX === targetX && startY === targetY) return [];
+  if (minLen === 0 && startX === targetX && startY === targetY) return [];
   const startIdx = startY * width + startX;
-  if (ownerTarget[startIdx] === targetId) return [];
+  if (minLen === 0 && ownerTarget[startIdx] === targetId) return [];
   if (board[startIdx] || blockedGrid[startIdx] || rejectGuard[startIdx]) return null;
   if (portReservedFor[startIdx] && portReservedFor[startIdx] !== targetId) return null;
 
   const parent = new Int32Array(total).fill(-1);
-  const visited = new Uint8Array(total);
-  visited[startIdx] = 1;
+  const depth = new Int16Array(total).fill(-1);
+  depth[startIdx] = 0;
   const queue = [startIdx];
   let hitIdx = -1;
   let hitDir = -1;
@@ -133,24 +212,25 @@ function routeEdge(level, blockedGrid, board, ownerTarget, rejectGuard, portRese
     const idx = queue[head++];
     const x = idx % width;
     const y = (idx - x) / width;
+    const canFinish = depth[idx] + 1 >= minLen;
     for (let dir = 0; dir < 4; dir++) {
       const nx = x + deltas[dir][0];
       const ny = y + deltas[dir][1];
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-      if (nx === targetX && ny === targetY) {
+      if (canFinish && nx === targetX && ny === targetY) {
         hitIdx = idx;
         hitDir = dir;
         break;
       }
       const nIdx = ny * width + nx;
-      if (ownerTarget[nIdx] === targetId) {
+      if (canFinish && ownerTarget[nIdx] === targetId) {
         hitIdx = idx;
         hitDir = dir;
         break;
       }
-      if (visited[nIdx] || board[nIdx] || blockedGrid[nIdx] || rejectGuard[nIdx]) continue;
+      if (depth[nIdx] !== -1 || board[nIdx] || blockedGrid[nIdx] || rejectGuard[nIdx]) continue;
       if (portReservedFor[nIdx] && portReservedFor[nIdx] !== targetId) continue;
-      visited[nIdx] = 1;
+      depth[nIdx] = depth[idx] + 1;
       parent[nIdx] = idx;
       queue.push(nIdx);
     }
@@ -174,7 +254,8 @@ function routeEdge(level, blockedGrid, board, ownerTarget, rejectGuard, portRese
     } else {
       dir = hitDir;
     }
-    placements.push({ idx, tile: { kind: 'belt', direction: dir } });
+    const kind = i < minLen ? writers[i] : 'belt';
+    placements.push({ idx, isWriter: i < minLen, tile: { kind, direction: dir } });
   }
   return placements;
 }
@@ -197,10 +278,12 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
   const placed = new Map();
   const occupied = new Uint8Array(total);
 
-  if (graph.entry) portReservedFor[startStepIdx] = graph.entry;
+  if (graph.entry && (graph.entryWriters?.length ?? 0) === 0) {
+    portReservedFor[startStepIdx] = graph.entry;
+  }
 
   const order = attempt % 4 === 3
-    ? [...metrics.ordered].sort(() => rng() - 0.5)
+    ? shuffleList(metrics.ordered, rng)
     : metrics.ordered;
 
   const exitDirs = [0, 0, 0];
@@ -210,10 +293,12 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
     const dStart = metrics.distFromStart.get(node.id) ?? 1;
     const dExit = metrics.distToExit.get(node.id) ?? 1;
     const progress = dStart / Math.max(1, dStart + dExit);
-    const idealX = startStepX + (level.exit.x - startStepX) * progress;
-    const idealY = startStepY + (level.exit.y - startStepY) * progress;
+    const spread = attempt === 0 ? 0 : Math.min(4.5, 1.2 + attempt * 0.35);
+    const idealX = startStepX + (level.exit.x - startStepX) * progress + (rng() - 0.5) * spread * 2;
+    const idealY = startStepY + (level.exit.y - startStepY) * progress + (rng() - 0.5) * spread * 2;
     const isReader = Boolean(readerSymbols[node.kind]);
     const activeCount = nodeTargets(node).length;
+    const needMergePort = isReader && (metrics.inDegree.get(node.id) ?? 0) >= 2;
     const targets = new Set(nodeTargets(node));
     const isEntry = graph.entry === node.id;
 
@@ -227,12 +312,13 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
       if (startDist[idx] < 0) continue;
 
       const degFree = freeNeighbors[idx];
-      if (degFree < Math.min(2, activeCount)) continue;
+      if (degFree < (needMergePort ? 4 : Math.min(2, activeCount))) continue;
 
       const x = idx % width;
       const y = (idx - x) / width;
+      // If this 3-exit reader needs a mergeable incoming belt, its 4th (back) side must stay unoccupied.
       let posScore = (Math.abs(x - idealX) + Math.abs(y - idealY)) * 1.1;
-      if (isEntry && idx === startStepIdx && attempt % 3 === 0) posScore -= 2.5;
+      if (isEntry && idx === startStepIdx && !needMergePort && (graph.entryWriters?.length ?? 0) === 0 && attempt % 3 === 0) posScore -= 2.5;
       if (degFree < activeCount + 1) posScore += 3.5;
 
       let crowded = false;
@@ -240,7 +326,10 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
         const dist = Math.abs(x - pos.x) + Math.abs(y - pos.y);
         const connected = targets.has(otherId) || nodeTargets(metrics.byId.get(otherId)).includes(node.id);
         if (dist === 1) {
-          if (!connected) {
+          if (needMergePort || pos.needMergePort) {
+            crowded = true;
+            posScore += 20;
+          } else if (!connected) {
             posScore += 9;
             crowded = true;
           } else {
@@ -252,8 +341,8 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
           posScore += Math.min(6, (dist - 2) * 0.9);
         }
       }
-      if (crowded && attempt < 10) continue;
-      if (posScore > bestScore + 6) continue;
+      if (crowded && (needMergePort || attempt < 14)) continue;
+      if (posScore > bestScore + 8) continue;
 
       const mirrorMax = isReader ? 2 : 1;
       const exitCount = isReader ? 3 : 1;
@@ -336,10 +425,21 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
           }
 
           if (!ok) continue;
+          if (needMergePort) {
+            const backDir = (dir + 2) & 3;
+            const bx = x + deltas[backDir][0];
+            const by = y + deltas[backDir][1];
+            const bInside = bx >= 0 && by >= 0 && bx < width && by < height;
+            const bIdx = bInside ? by * width + bx : -1;
+            if (!bInside || blockedGrid[bIdx] || occupied[bIdx] || rejectGuard[bIdx] ||
+                (portReservedFor[bIdx] && portReservedFor[bIdx] !== node.id)) {
+              continue;
+            }
+          }
           orientScore += (rng() - 0.5) * (attempt === 0 ? 0.6 : 4.5 + (attempt % 5) * 1.4);
           if (orientScore < bestScore) {
             bestScore = orientScore;
-            bestChoice = { idx, x, y, dir, mirrored };
+            bestChoice = { idx, x, y, dir, mirrored, needMergePort };
           }
         }
       }
@@ -361,7 +461,13 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
       const nIdx = ny * width + nx;
       if (wallGrid[nIdx] || nIdx === startIdx) continue;
       if (ex.target === null) rejectGuard[nIdx] = 1;
-      else if (nIdx !== exitIdx) portReservedFor[nIdx] = ex.target;
+      else if (nIdx !== exitIdx && (ex.writers?.length ?? 0) === 0) portReservedFor[nIdx] = ex.target;
+    }
+    if (needMergePort) {
+      const backDir = (bestChoice.dir + 2) & 3;
+      const bx = bestChoice.x + deltas[backDir][0];
+      const by = bestChoice.y + deltas[backDir][1];
+      portReservedFor[by * width + bx] = node.id;
     }
   }
 
@@ -375,6 +481,7 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
       targetId: graph.entry,
       targetX: targetPos.x,
       targetY: targetPos.y,
+      writers: graph.entryWriters ?? [],
       dist: manhattan(startStepX, startStepY, targetPos.x, targetPos.y),
     });
   }
@@ -392,6 +499,7 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
         targetId: ex.target,
         targetX: targetPos.x,
         targetY: targetPos.y,
+        writers: ex.writers ?? [],
         dist: manhattan(sx, sy, targetPos.x, targetPos.y),
       });
     }
@@ -404,13 +512,13 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
       ? [...edges].sort((a, b) => a.dist - b.dist)
       : pass === 1
         ? [...edges].sort((a, b) => b.dist - a.dist)
-        : [...edges].sort(() => rng() - 0.5);
+        : shuffleList(edges, rng);
 
     let allRouted = true;
     for (const edge of orderedEdges) {
       const path = routeEdge(
         level, blockedGrid, routedBoard, ownerTarget, rejectGuard, portReservedFor,
-        edge.startX, edge.startY, edge.targetId, edge.targetX, edge.targetY,
+        edge.startX, edge.startY, edge.targetId, edge.targetX, edge.targetY, edge.writers,
       );
       if (!path) {
         allRouted = false;
@@ -418,7 +526,7 @@ function trySingleLayout(level, wallGrid, blockedGrid, graph, metrics, freeCells
       }
       for (const step of path) {
         routedBoard[step.idx] = step.tile;
-        ownerTarget[step.idx] = edge.targetId;
+        if (!step.isWriter) ownerTarget[step.idx] = edge.targetId;
       }
     }
     if (allRouted) return routedBoard;
@@ -473,14 +581,15 @@ export function solveLayout(level, graph, rng = Math.random, options = {}) {
     }
   }
 
-  const metrics = graphMetrics(graph);
+  const contracted = contractWriters(graph);
+  const metrics = graphMetrics(contracted);
   let bestBoard = null;
   let bestParts = Infinity;
   let found = 0;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const candidate = trySingleLayout(
-      level, wallGrid, blockedGrid, graph, metrics, freeCells, freeNeighbors, startDist, exitDist, rng, attempt,
+      level, wallGrid, blockedGrid, contracted, metrics, freeCells, freeNeighbors, startDist, exitDist, rng, attempt,
     );
     if (!candidate) continue;
     const parts = candidate.filter(Boolean).length;

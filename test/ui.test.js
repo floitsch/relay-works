@@ -724,7 +724,54 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.ok(cells()[idx(4, 3, 7)].querySelector('.part.writeB'), 'Blue writer moved cleanly to (4,3)');
   assert.ok(cells()[idx(5, 3, 7)].querySelector('.part.belt'), 'Belt moved cleanly over existing tile at (5,3)');
 
-  // 6. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
+  // 6. Mobile gestures: touch-intent bar, tap-and-hold tile morph (preserves direction), pinch-zoom + reset, and 2-finger tap undo!
+  assert.match(doc.getElementById('touch-intent').textContent, /Select/);
+  // Place an East-facing belt at (2, 2) on RC Cars (7x7), then tap-and-hold to morph it into a B/R Reader keeping 0deg!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
+  assert.match(doc.getElementById('touch-intent').textContent, /Belt/);
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'd' })); // East (0deg)
+  cells()[idx(2, 2, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 70, pointerType: 'touch', button: 0, clientX: 120, clientY: 160 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 70, pointerType: 'touch', clientX: 120, clientY: 160 }));
+  assert.equal(cells()[idx(2, 2, 7)].querySelector('.part.belt').style.getPropertyValue('--rotation'), '0deg');
+
+  // Tap-and-hold (340ms+) opens #morph-menu; picking reader converts belt -> reader while preserving 0deg direction!
+  cells()[idx(2, 2, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 71, pointerType: 'touch', button: 0, clientX: 120, clientY: 160 }));
+  await new Promise(resolve => setTimeout(resolve, 380));
+  assert.equal(doc.getElementById('morph-menu').hidden, false, 'Tap-and-hold opens tile morph menu');
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 71, pointerType: 'touch', clientX: 120, clientY: 160 }));
+  const morphReader = doc.getElementById('morph-menu').children.find(el => el.dataset.morphKind === 'reader');
+  assert.ok(morphReader, 'Morph menu includes B/R Reader option');
+  morphReader.click();
+  assert.equal(doc.getElementById('morph-menu').hidden, true, 'Morph menu closes after selection');
+  assert.ok(cells()[idx(2, 2, 7)].querySelector('.part.reader'), 'Belt morphed into Reader in place');
+  assert.equal(cells()[idx(2, 2, 7)].querySelector('.part.reader').style.getPropertyValue('--rotation'), '0deg',
+    'Morph preserved the belt arrow direction');
+
+  // Two-finger tap on the board undoes the morph (restoring the belt)!
+  cells()[idx(1, 1, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 80, pointerType: 'touch', button: 0, clientX: 80, clientY: 80 }));
+  cells()[idx(2, 1, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 81, pointerType: 'touch', button: 0, clientX: 140, clientY: 80 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 80, pointerType: 'touch', clientX: 80, clientY: 80 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 81, pointerType: 'touch', clientX: 140, clientY: 80 }));
+  assert.ok(cells()[idx(2, 2, 7)].querySelector('.part.belt'), 'Two-finger tap triggered Undo cleanly');
+  assert.equal(cells()[idx(1, 1, 7)].querySelector('.part'), null, 'Accidental finger-1 tap rolled back when finger-2 landed');
+
+  // Pinch-to-zoom scales the board and reveals #reset-zoom; clicking #reset-zoom returns to 1x!
+  cells()[idx(1, 1, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 82, pointerType: 'touch', button: 0, clientX: 100, clientY: 100 }));
+  cells()[idx(2, 1, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 83, pointerType: 'touch', button: 0, clientX: 160, clientY: 100 }));
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 83, pointerType: 'touch', clientX: 220, clientY: 100 }));
+  assert.equal(doc.getElementById('reset-zoom').hidden, false, 'Pinch-zoom reveals Reset zoom button');
+  assert.match(board.style.transform, /scale\(/);
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 82, pointerType: 'touch', clientX: 100, clientY: 100 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 83, pointerType: 'touch', clientX: 220, clientY: 100 }));
+  doc.getElementById('reset-zoom').click();
+  assert.equal(doc.getElementById('reset-zoom').hidden, true, 'Reset zoom restores 1x');
+  assert.equal(board.style.transform, '');
+
+  // Mobile dock Run button runs tests directly.
+  doc.getElementById('mobile-run').click();
+  assert.match(doc.getElementById('result').textContent, /passed|failed/);
+
+  // 7. Non-board controls still get calm floating hover tooltips, while board cells use fixed inspector.
   const firstCell = cells()[0];
   firstCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
   assert.equal(doc.getElementById('hover-tip').hidden, true, 'Board hover never opens floating tooltip');
