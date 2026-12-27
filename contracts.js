@@ -23,6 +23,19 @@ function pairCheck(tape) {
   return output;
 }
 
+function timesTen(tape) {
+  let value = 0n;
+  for (const bit of tape) value = value * 2n + (bit === 'B' ? 1n : 0n);
+  const product = value * 10n;
+  if (product === 0n) return 'R';
+  return [...product.toString(2)].map(bit => bit === '1' ? 'B' : 'R').join('');
+}
+
+const timesTenTapes = [
+  ...allTapes(7),
+  'BRRBBRBR', 'BBBBBBBB', 'RRRRB', 'BRBRBRBR', 'R'.repeat(10), 'B'.repeat(10),
+];
+
 const taggedTapes = binaryTapes.flatMap(tape => [tape, tape + 'G', tape + 'Y']);
 const malformedTags = allTapes(3).flatMap(tape =>
   ['GB', 'GR', 'GG', 'GY', 'YB', 'YR', 'YG', 'YY'].map(suffix => tape + suffix));
@@ -79,5 +92,18 @@ export const contracts = [
       const value = remainder(tape.slice(0, -1));
       return value === (tag === 'G' ? 0 : 2) ? '' : null;
     },
+  },
+  {
+    id: 'times-ten',
+    title: 'Multiply by 10',
+    description: 'Read the tape as a binary number with B (blue) as 1 and R (red) as 0 (empty = 0). Multiply it by 10! Leading zeros are ignored.',
+    hint: 'Since 10x = 2 × (5x), start with a trailing R (0) and peel input bits from right to left while tracking the base-2 carry (0..4) for multiplying by 5—either as G/Y carry markers on the tape or by computing x + 4x.',
+    width: 23, height: 20,
+    start: { x: 0, y: 0, direction: 0 }, exit: { x: 22, y: 19 },
+    extended: true,
+    binaryOutput: true,
+    samples: ['', 'B', 'BR', 'BB', 'BRB'],
+    cases: timesTenTapes,
+    solve: timesTen,
   },
 ].map(contract => ({ ...contract, id: 'contract-' + contract.id }));
