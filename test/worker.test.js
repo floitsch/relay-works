@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { campaign } from '../campaign.js';
-import { cellIndex, emptyBoard, portAt, wallAt } from '../engine.js';
+import { cellIndex, emptyBoard, portAt, verify, wallAt } from '../engine.js';
 import { dailyFor } from '../levels.js';
 import worker, { cleanName, guestName, resolvePuzzle, validPlayerId } from '../worker/index.js';
 
@@ -70,22 +70,20 @@ function solveDaily(date, tier = 'normal', extraDetour = false) {
   const level = dailyFor(date, tier, { includeWitness: true });
   const board = level.witness.slice();
   if (extraDetour) {
-    // Place one harmless extra belt far from the witness circuit (preferring corners without touching active cells).
-    outer: for (let y = 0; y < level.height; y++) {
+    // Place one harmless extra belt that keeps the circuit passing while adding +1 part.
+    for (let y = 0; y < level.height; y++) {
+      let placed = false;
       for (let x = 0; x < level.width; x++) {
         const idx = cellIndex(level, x, y);
         if (board[idx] || portAt(level, x, y) || wallAt(level, x, y)) continue;
-        // Avoid cells orthogonally adjacent to any witness tile so no reject exit is blocked.
-        const nearWitness = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
-          const nx = x + dx;
-          const ny = y + dy;
-          return nx >= 0 && ny >= 0 && nx < level.width && ny < level.height &&
-            Boolean(board[cellIndex(level, nx, ny)]);
-        });
-        if (nearWitness) continue;
         board[idx] = { kind: 'belt', direction: 0 };
-        break outer;
+        if (verify(level, board).passed) {
+          placed = true;
+          break;
+        }
+        board[idx] = null;
       }
+      if (placed) break;
     }
   }
   return { level, board };
@@ -94,10 +92,10 @@ function solveDaily(date, tier = 'normal', extraDetour = false) {
 test('worker helpers validate puzzle IDs, player IDs, nicknames, and guest names', async () => {
   assert.equal(resolvePuzzle('robotoast')?.id, 'robotoast');
   assert.equal(resolvePuzzle('daily-v1-2026-06-15')?.date, '2026-06-15');
-  assert.equal(resolvePuzzle('daily-v2-normal-2026-06-15')?.tier, 'normal');
-  assert.equal(resolvePuzzle('daily-v2-difficult-2026-06-15')?.tier, 'difficult');
-  assert.equal(resolvePuzzle('daily-v2-normal-2099-01-01'), null, 'Future normal daily rejected');
-  assert.equal(resolvePuzzle('daily-v2-difficult-2099-01-01'), null, 'Future difficult daily rejected');
+  assert.equal(resolvePuzzle('daily-v3-normal-2026-06-15')?.tier, 'normal');
+  assert.equal(resolvePuzzle('daily-v3-difficult-2026-06-15')?.tier, 'difficult');
+  assert.equal(resolvePuzzle('daily-v3-normal-2099-01-01'), null, 'Future normal daily rejected');
+  assert.equal(resolvePuzzle('daily-v3-difficult-2099-01-01'), null, 'Future difficult daily rejected');
   assert.equal(resolvePuzzle('challenge-v1-standard-00000000')?.difficulty, 'standard');
   assert.equal(resolvePuzzle('nonexistent-puzzle'), null);
   assert.equal(validPlayerId('a'.repeat(32)), true);
@@ -221,5 +219,5 @@ test('daily leaderboard ranks strictly by fewest parts first, then spent time se
   });
   assert.equal(diffRes.status, 200);
   assert.equal(diffRes.body.totalPlayers, 1);
-  assert.equal(diffRes.body.puzzleId, `daily-v2-difficult-${date}`);
+  assert.equal(diffRes.body.puzzleId, `daily-v3-difficult-${date}`);
 });

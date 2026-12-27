@@ -378,7 +378,8 @@ function renderDailyTiers() {
     ['difficult', 'daily-difficult', 'Difficult'],
   ]) {
     const link = els[id];
-    const solved = Boolean(progress[`daily-v2-${tier}-${level.date}`]?.completedAt);
+    const tierId = level.id.replace(/-(normal|difficult)-/, `-${tier}-`);
+    const solved = Boolean(progress[tierId]?.completedAt);
     const active = (level.tier ?? 'normal') === tier;
     link.href = dailyHref(level.date, tier);
     link.textContent = solved ? '✓ ' + label : label;
@@ -2952,6 +2953,17 @@ function buildLeaderboardRow(entry, isDaily) {
 function renderLeaderboard(data, note = '') {
   latestLeaderboard = data;
   const isDaily = data.mode === 'daily';
+  if (isDaily && data.puzzleId === level?.id && data.self) {
+    const record = progress[level.id] ?? (progress[level.id] = {});
+    const changed = record.bestParts !== data.self.parts ||
+      (Number.isFinite(data.self.elapsedMs) && record.bestElapsed !== data.self.elapsedMs);
+    record.bestParts = data.self.parts;
+    if (Number.isFinite(data.self.elapsedMs)) record.bestElapsed = data.self.elapsedMs;
+    record.completedAt ??= Date.now();
+    if (changed) saveProgress();
+    renderTimer();
+    renderDailyTiers();
+  }
   els['leaderboard-count'].textContent = data.totalPlayers + (data.totalPlayers === 1 ? ' solver' : ' solvers');
   els['leaderboard-list'].replaceChildren(
     ...data.scores.map(entry => buildLeaderboardRow(entry, isDaily)),

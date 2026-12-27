@@ -554,7 +554,8 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
   assert.equal(doc.getElementById('daily-meta').hidden, false);
   assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
-  assert.equal(cells().length, 99, 'Normal daily board is 11x9');
+  const normalDailyCells = cells().length;
+  assert.ok(normalDailyCells >= 35 && normalDailyCells <= 99, `Normal daily board is compact (${normalDailyCells} cells)`);
   assert.equal(doc.getElementById('daily-normal').classList.contains('active'), true);
 
   // Sharing an unsolved Normal Daily copies an invite with Normal label and ?daily=YYYY-MM-DD link!
@@ -564,25 +565,20 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.match(dailyInvite, /Relay Works Daily \(Normal\) · \d{4}-\d{2}-\d{2}/);
   assert.match(dailyInvite, /\?daily=\d{4}-\d{2}-\d{2}/);
 
-  // Switch to Difficult Daily tier: 13x11 board, Difficult share URL, and independent board state!
+  // Switch to Difficult Daily tier: compact board, Difficult share URL, and independent board state!
   doc.getElementById('daily-difficult').dispatchEvent(new MiniEvent('click', { button: 0 }));
-  assert.equal(cells().length, 143, 'Difficult daily board is 13x11');
+  const difficultDailyCells = cells().length;
+  assert.ok(difficultDailyCells >= 49 && difficultDailyCells <= 99, `Difficult daily board is compact (${difficultDailyCells} cells)`);
   assert.equal(doc.getElementById('daily-difficult').classList.contains('active'), true);
-  const wallCell = cells().find(c => c.classList.contains('wall'));
-  if (wallCell) {
-    wallCell.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 29, button: 0, clientX: 60, clientY: 60 }));
-    win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 29, clientX: 60, clientY: 60 }));
-    assert.equal(wallCell.querySelector('.part'), null, 'Cannot place parts on wall cells');
-  }
   doc.getElementById('share').click();
   await new Promise(resolve => setTimeout(resolve, 10));
   const difficultInvite = getLastCopied();
   assert.match(difficultInvite, /Relay Works Daily \(Difficult\) · \d{4}-\d{2}-\d{2}/);
   assert.match(difficultInvite, /\?daily=\d{4}-\d{2}-\d{2}&tier=difficult/);
 
-  // Switch back to Normal Daily and place a tile on a free (non-port, non-wall) cell!
+  // Switch back to Normal Daily and place a tile on a free (non-port) cell!
   doc.getElementById('daily-normal').dispatchEvent(new MiniEvent('click', { button: 0 }));
-  assert.equal(cells().length, 99);
+  assert.equal(cells().length, normalDailyCells);
   const freeDailyCell = cells().find(c => !c.classList.contains('inlet') && !c.classList.contains('outlet') && !c.classList.contains('wall'));
   const freeDailyIdx = Number(freeDailyCell.dataset.index);
   freeDailyCell.dispatchEvent(new MiniEvent('pointerover', { pointerType: 'mouse' }));
@@ -604,7 +600,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
 
   // Switch back to Daily: the earlier tile placed at freeDailyIdx is still preserved in Daily!
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
-  assert.equal(cells().length, 99);
+  assert.equal(cells().length, normalDailyCells);
   assert.ok(cells()[freeDailyIdx].querySelector('.part'), 'Daily board state preserved independently');
 
   // 5. Safe click-to-select (no overwrite), gap-free fast belt swipe, pipette (Q), and box-select copy + mirror stamp!

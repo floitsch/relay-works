@@ -47,9 +47,9 @@ export function resolvePuzzle(puzzleId) {
   if (typeof puzzleId !== 'string' || !puzzleId || puzzleId.length > 80) return null;
   const fixed = staticPuzzles.get(puzzleId);
   if (fixed) return fixed;
-  const dailyV2Match = /^daily-v2-(normal|difficult)-(\d{4}-\d{2}-\d{2})$/.exec(puzzleId);
-  if (dailyV2Match) {
-    return dailyFor(dailyV2Match[2], dailyV2Match[1]);
+  const dailyV3Match = /^daily-v3-(normal|difficult)-(\d{4}-\d{2}-\d{2})$/.exec(puzzleId);
+  if (dailyV3Match) {
+    return dailyFor(dailyV3Match[2], dailyV3Match[1]);
   }
   if (puzzleId.startsWith('daily-v1-')) {
     return legacyDailyFor(puzzleId.slice('daily-v1-'.length));

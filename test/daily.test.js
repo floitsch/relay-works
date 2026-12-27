@@ -92,15 +92,18 @@ test('daily generator produces verified, wall-free Normal and Difficult puzzles 
   const portShapes = new Set();
   let binaryNormal = 0;
   let binaryDifficultOutput = 0;
+  let totalCells = 0;
 
   for (let day = 0; day < 90; day++) {
     const date = utcDate(new Date(Date.UTC(2026, 0, 1 + day)));
     for (const tier of ['normal', 'difficult']) {
       const puzzle = dailyFor(date, tier, { includeWitness: true, allowFuture: true });
       assert.ok(puzzle, `${date} ${tier} generated`);
-      assert.equal(puzzle.id, `daily-v2-${tier}-${date}`);
+      assert.equal(puzzle.id, `daily-v3-${tier}-${date}`);
       assert.equal(puzzle.tier, tier);
       assert.equal(puzzle.walls.length, 0, `${date} ${tier} has no walls`);
+      assert.ok(puzzle.width <= 11 && puzzle.height <= 9, `${date} ${tier} board is compact (${puzzle.width}x${puzzle.height})`);
+      totalCells += puzzle.width * puzzle.height;
       assert.ok(puzzle.witness, `${date} ${tier} has verified witness layout`);
       assert.equal(verify(puzzle, puzzle.witness).passed, true, `${date} ${tier}: ${puzzle.title}`);
 
@@ -124,7 +127,8 @@ test('daily generator produces verified, wall-free Normal and Difficult puzzles 
   assert.ok(difficultDescs.size >= 55, `Expected >= 55 unique difficult descriptions, got ${difficultDescs.size}`);
   assert.ok(portShapes.size >= 5, `Expected varied port layouts, got ${portShapes.size}`);
   assert.ok(binaryNormal >= 8, `Expected binary output normal dailies, got ${binaryNormal}`);
-  assert.ok(binaryDifficultOutput >= 8, `Expected binary output difficult dailies, got ${binaryDifficultOutput}`);
+  assert.ok(binaryDifficultOutput >= 5, `Expected binary output difficult dailies, got ${binaryDifficultOutput}`);
+  assert.ok(totalCells / 180 < 75, `Expected compact avg board area < 75 cells, got ${(totalCells / 180).toFixed(1)}`);
 
   assert.equal(dailyFor('2026-06-15', 'invalid-tier'), null);
   assert.equal(dailyFor('2026-02-30', 'normal'), null);

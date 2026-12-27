@@ -1232,14 +1232,16 @@ function makeDifficultBinaryOutput(rng) {
 function pickPortLayout(rng, width, height) {
   const midX = Math.floor(width / 2);
   const midY = Math.floor(height / 2);
+  const offY = Math.min(2, Math.max(1, Math.floor((height - 2) / 3)));
+  const offX = Math.min(2, Math.max(1, Math.floor((width - 2) / 3)));
   const layouts = [
     { start: { x: 0, y: midY, direction: 0 }, exit: { x: width - 1, y: midY } }, // Left -> Right
     { start: { x: midX, y: 0, direction: 1 }, exit: { x: midX, y: height - 1 } }, // Top -> Bottom
     { start: { x: width - 1, y: midY, direction: 2 }, exit: { x: 0, y: midY } }, // Right -> Left
-    { start: { x: 0, y: 2, direction: 0 }, exit: { x: width - 1, y: height - 3 } }, // Upper-left -> Lower-right
-    { start: { x: 0, y: height - 3, direction: 0 }, exit: { x: width - 1, y: 2 } }, // Lower-left -> Upper-right
-    { start: { x: 2, y: 0, direction: 1 }, exit: { x: width - 3, y: height - 1 } }, // Top-left -> Bottom-right
-    { start: { x: 0, y: 2, direction: 0 }, exit: { x: 0, y: height - 3 } }, // Left U-turn
+    { start: { x: 0, y: offY, direction: 0 }, exit: { x: width - 1, y: height - 1 - offY } }, // Upper-left -> Lower-right
+    { start: { x: 0, y: height - 1 - offY, direction: 0 }, exit: { x: width - 1, y: offY } }, // Lower-left -> Upper-right
+    { start: { x: offX, y: 0, direction: 1 }, exit: { x: width - 1 - offX, y: height - 1 } }, // Top-left -> Bottom-right
+    { start: { x: 0, y: offY, direction: 0 }, exit: { x: 0, y: height - 1 - offY } }, // Left U-turn
   ];
   return pick(rng, layouts);
 }
@@ -1265,13 +1267,17 @@ const difficultFactories = [
   makeDifficultBranchingDispatch,
 ];
 
+const sizeLadders = {
+  normal: [[7, 5], [7, 7], [9, 7], [11, 9]],
+  difficult: [[7, 7], [9, 7], [9, 9], [11, 9]],
+};
+
 export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
   if (!dailyTiers.includes(tier)) return null;
-  const seedBase = `relay-works-daily-v2:${tier}:${date}`;
+  const seedBase = `relay-works-daily-v3:${tier}:${date}`;
   const casesRng = createSeededRng(`${seedBase}:cases`);
   const factories = tier === 'difficult' ? difficultFactories : normalFactories;
-  const width = tier === 'difficult' ? 13 : 11;
-  const height = tier === 'difficult' ? 11 : 9;
+  const ladder = sizeLadders[tier];
 
   // Deterministic anti-repetition: rotate starting family by day index so consecutive days vary cleanly.
   const dayNum = Math.floor(new Date(date + 'T00:00:00Z').getTime() / 86_400_000);
@@ -1287,32 +1293,34 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
     const spec = factory(attemptRng);
     if (!spec || !spec.graph) continue;
 
-    const ports = pickPortLayout(attemptRng, width, height);
-    const openLevel = {
-      width,
-      height,
-      start: ports.start,
-      exit: ports.exit,
-      walls: [],
-    };
-    const solverRng = createSeededRng(`${seedBase}:solve:${attempt}`);
-    const witness = solveLayout(openLevel, spec.graph, solverRng, {
-      maxAttempts: 20,
-      maxSolutions: 1,
-    });
-    if (!witness) continue;
+    // Pick a single port-layout index for this candidate, then find the smallest grid where it routes cleanly.
+    const portSeed = `${seedBase}:port:${attempt}`;
+    let matched = null;
+    for (let si = 0; si < ladder.length; si++) {
+      const [width, height] = ladder[si];
+      const ports = pickPortLayout(createSeededRng(portSeed), width, height);
+      const openLevel = { width, height, start: ports.start, exit: ports.exit, walls: [] };
+      const solverRng = createSeededRng(`${seedBase}:solve:${attempt}:${width}x${height}`);
+      const maxAttempts = si === ladder.length - 1 ? 26 : 10;
+      const witness = solveLayout(openLevel, spec.graph, solverRng, { maxAttempts, maxSolutions: 1 });
+      if (witness) {
+        matched = { width, height, ports, witness };
+        break;
+      }
+    }
+    if (!matched) continue;
 
     const puzzle = {
-      id: `daily-v2-${tier}-${date}`,
+      id: `daily-v3-${tier}-${date}`,
       date,
       tier,
       title: spec.title,
       description: spec.description,
       hint: spec.hint,
-      width,
-      height,
-      start: ports.start,
-      exit: ports.exit,
+      width: matched.width,
+      height: matched.height,
+      start: matched.ports.start,
+      exit: matched.ports.exit,
       walls: [],
       tools: spec.tools,
       extended: Boolean(spec.extended),
@@ -1321,14 +1329,15 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
       cases,
       solve: spec.solve,
     };
-    if (options.includeWitness) puzzle.witness = witness;
+    if (options.includeWitness) puzzle.witness = matched.witness;
     return puzzle;
   }
 
   // Unreachable fallback (guaranteed simple open circuit if every attempt somehow missed).
   const fallback = makeNormalDfaCount(createSeededRng(`${seedBase}:fallback`));
+  const [width, height] = ladder[1];
   return {
-    id: `daily-v2-${tier}-${date}`,
+    id: `daily-v3-${tier}-${date}`,
     date,
     tier,
     title: fallback.title,
