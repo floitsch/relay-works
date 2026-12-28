@@ -7,7 +7,7 @@ import {
 import { campaign } from './campaign.js';
 import { challengeFor } from './challenges.js';
 import { contracts } from './contracts.js';
-import { dailyFor, utcDate, workshop } from './levels.js';
+import { hydrateDailyPuzzle, utcDate, validDailyDate, workshop } from './levels.js';
 
 const els = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
 const boardElement = els.board;
@@ -74,6 +74,7 @@ let playback = null;
 let verification = null;
 let failure = null;
 let copyRequest = 0;
+let routeRequest = 0;
 let leaderboardRequest = 0;
 let latestLeaderboard = null;
 let boardZoom = 1;
@@ -112,6 +113,40 @@ function saveProgress() {
     localStorage.setItem('relay-works-v2', JSON.stringify(progress));
   } catch {
     // Keep progress in memory for the current page.
+  }
+}
+
+const DAILY_CACHE_KEY = 'relay-works-daily-cache-v1';
+
+function readDailyCache() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DAILY_CACHE_KEY));
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+  } catch {
+    // Ignore storage errors.
+  }
+  return {};
+}
+
+function getCachedDaily(date, tier) {
+  const cache = readDailyCache();
+  return hydrateDailyPuzzle(cache[`${tier}:${date}`]);
+}
+
+function saveCachedDaily(spec) {
+  if (!spec?.date || !spec?.tier) return;
+  try {
+    const cache = readDailyCache();
+    const key = `${spec.tier}:${spec.date}`;
+    delete cache[key];
+    cache[key] = spec;
+    const keys = Object.keys(cache);
+    while (keys.length > 24) {
+      delete cache[keys.shift()];
+    }
+    localStorage.setItem(DAILY_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore quota errors; the puzzle is already hydrated in memory.
   }
 }
 
@@ -169,13 +204,12 @@ function route() {
   if (url.searchParams.has('daily')) {
     const rawDaily = url.searchParams.get('daily');
     const tier = (url.searchParams.get('tier') === 'difficult' || rawDaily === 'difficult') ? 'difficult' : 'normal';
-    const matched = dailyFor(rawDaily, tier);
-    if (matched) return matched;
-    const today = dailyFor(utcDate(), tier);
-    if (rawDaily && rawDaily !== 'difficult') {
-      window.history?.replaceState?.(null, '', dailyHref(today.date, tier));
+    const valid = validDailyDate(rawDaily) !== null;
+    const date = valid ? rawDaily : utcDate();
+    if (rawDaily && rawDaily !== 'difficult' && !valid) {
+      window.history?.replaceState?.(null, '', dailyHref(date, tier));
     }
-    return today;
+    return { kind: 'daily', date, tier };
   }
   const contract = contracts.find(puzzle => puzzle.id === url.searchParams.get('puzzle'));
   if (contract) return contract;
@@ -195,9 +229,64 @@ function route() {
   return campaign[0];
 }
 
+async function openRoute(target) {
+  const reqId = ++routeRequest;
+  if (target?.kind !== 'daily') {
+    openLevel(target);
+    return;
+  }
+
+  const cached = getCachedDaily(target.date, target.tier);
+  if (cached) {
+    openLevel(cached);
+    return;
+  }
+
+  for (const id of ['campaign-tab', 'workshop-tab', 'challenges-tab', 'daily-tab']) {
+    els[id].classList.toggle('active', id === 'daily-tab');
+    els[id].setAttribute('aria-current', id === 'daily-tab' ? 'page' : 'false');
+  }
+  const tierLabel = target.tier === 'difficult' ? 'Difficult' : 'Normal';
+  els['mission-context'].textContent = `Daily challenge (${tierLabel}) · Loading…`;
+  els['mission-title'].textContent = 'Loading daily challenge…';
+  els['mission-description'].textContent = 'Fetching today’s frozen puzzle from the server…';
+
+  if (typeof fetch !== 'function') {
+    els['mission-title'].textContent = 'Daily challenge unavailable offline';
+    els['mission-description'].textContent = 'Connect to the internet to load this daily puzzle.';
+    return;
+  }
+
+  try {
+    let response = await fetch(
+      '/api/daily?date=' + encodeURIComponent(target.date) + '&tier=' + encodeURIComponent(target.tier),
+    );
+    let data = await response.json();
+    if (!response.ok && data?.today && data.today !== target.date) {
+      response = await fetch('/api/daily?tier=' + encodeURIComponent(target.tier));
+      data = await response.json();
+    }
+    if (reqId !== routeRequest) return;
+    if (!response.ok || !data?.puzzle) {
+      throw new Error(data?.error || 'Could not load daily puzzle.');
+    }
+    const hydrated = hydrateDailyPuzzle(data.puzzle);
+    if (!hydrated) throw new Error('Invalid daily puzzle payload.');
+    saveCachedDaily(data.puzzle);
+    if (hydrated.date !== target.date) {
+      window.history?.replaceState?.(null, '', dailyHref(hydrated.date, hydrated.tier));
+    }
+    openLevel(hydrated);
+  } catch (error) {
+    if (reqId !== routeRequest) return;
+    els['mission-title'].textContent = 'Could not load daily challenge';
+    els['mission-description'].textContent = error?.message || 'Check your connection and try again.';
+  }
+}
+
 function navigate(href) {
   window.history.pushState(null, '', href);
-  openLevel(route());
+  openRoute(route());
 }
 
 async function copyPuzzleLink(targetButton, href) {
@@ -2927,7 +3016,7 @@ els['new-challenge'].addEventListener('click', () => {
 });
 els['copy-challenge'].addEventListener('click', () =>
   copyPuzzleLink(els['copy-challenge'], level.difficulty ? challengeHref(level.difficulty, level.seed) : contractHref(level)));
-window.addEventListener('popstate', () => openLevel(route()));
+window.addEventListener('popstate', () => openRoute(route()));
 
 function buildLeaderboardRow(entry, isDaily) {
   const row = document.createElement('li');
@@ -3076,5 +3165,5 @@ for (const puzzle of contracts) {
   option.textContent = puzzle.title;
   els['challenge-puzzle'].append(option);
 }
-openLevel(route());
+openRoute(route());
 setInterval(renderTimer, 1000)?.unref?.();

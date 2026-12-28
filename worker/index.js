@@ -3,8 +3,11 @@
 import { campaign } from '../campaign.js';
 import { challengeFor } from '../challenges.js';
 import { contracts } from '../contracts.js';
+import { dailyFor } from '../daily_generator.js';
 import { readBoard, verify } from '../engine.js';
-import { dailyFor, legacyDailyFor, workshop } from '../levels.js';
+import {
+  dailyTiers, hydrateDailyPuzzle, legacyDailyFor, serializeDailyPuzzle, utcDate, validDailyDate, workshop,
+} from '../levels.js';
 
 const MAX_BODY_BYTES = 32_768;
 const MAX_ELAPSED_MS = 7 * 86_400_000;
@@ -57,6 +60,59 @@ export function resolvePuzzle(puzzleId) {
   const challengeMatch = /^challenge-v1-(easy|standard|expert)-([0-9a-f]{8})$/.exec(puzzleId);
   if (challengeMatch) {
     return challengeFor(challengeMatch[1], challengeMatch[2]);
+  }
+  return null;
+}
+
+export async function getOrCreateDaily(db, date, tier = 'normal') {
+  if (!dailyTiers.includes(tier) || validDailyDate(date) === null) return null;
+  const existing = await db.prepare(
+    'SELECT spec_json FROM daily_puzzles WHERE date = ? AND tier = ? LIMIT 1',
+  ).bind(date, tier).first();
+  if (existing?.spec_json) {
+    return JSON.parse(existing.spec_json);
+  }
+
+  const generated = dailyFor(date, tier);
+  if (!generated) return null;
+  const spec = serializeDailyPuzzle(generated);
+  const specJson = JSON.stringify(spec);
+  await db.prepare(
+    `INSERT OR IGNORE INTO daily_puzzles (puzzle_id, date, tier, spec_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).bind(spec.id, date, tier, specJson, Date.now()).run();
+
+  const stored = await db.prepare(
+    'SELECT spec_json FROM daily_puzzles WHERE date = ? AND tier = ? LIMIT 1',
+  ).bind(date, tier).first();
+  return stored?.spec_json ? JSON.parse(stored.spec_json) : spec;
+}
+
+export async function resolvePuzzleAsync(db, puzzleId) {
+  if (typeof puzzleId !== 'string' || !puzzleId || puzzleId.length > 80) return null;
+  const fixed = staticPuzzles.get(puzzleId);
+  if (fixed) return fixed;
+  if (puzzleId.startsWith('daily-v1-')) {
+    return legacyDailyFor(puzzleId.slice('daily-v1-'.length));
+  }
+  const challengeMatch = /^challenge-v1-(easy|standard|expert)-([0-9a-f]{8})$/.exec(puzzleId);
+  if (challengeMatch) {
+    return challengeFor(challengeMatch[1], challengeMatch[2]);
+  }
+
+  // Always check frozen D1 snapshots first so already-deployed dailies never change!
+  const stored = await db.prepare(
+    'SELECT spec_json FROM daily_puzzles WHERE puzzle_id = ? LIMIT 1',
+  ).bind(puzzleId).first();
+  if (stored?.spec_json) {
+    return hydrateDailyPuzzle(JSON.parse(stored.spec_json));
+  }
+
+  // On-demand freeze if the puzzle ID matches today or a past valid daily.
+  const dailyV3Match = /^daily-v3-(normal|difficult)-(\d{4}-\d{2}-\d{2})$/.exec(puzzleId);
+  if (dailyV3Match) {
+    const spec = await getOrCreateDaily(db, dailyV3Match[2], dailyV3Match[1]);
+    return spec && spec.id === puzzleId ? hydrateDailyPuzzle(spec) : null;
   }
   return null;
 }
@@ -201,8 +257,21 @@ export default {
     if (!env.DB) return json({ error: 'Leaderboard database is not configured.' }, 503);
 
     try {
+      if (url.pathname === '/api/daily' && request.method === 'GET') {
+        const tierParam = url.searchParams.get('tier') || 'normal';
+        if (!dailyTiers.includes(tierParam)) return json({ error: 'Unknown daily tier' }, 400);
+        const today = utcDate();
+        const dateParam = url.searchParams.get('date') || today;
+        if (validDailyDate(dateParam) === null) {
+          return json({ error: 'Daily puzzle is not available for that date.', today }, 400);
+        }
+        const puzzle = await getOrCreateDaily(env.DB, dateParam, tierParam);
+        if (!puzzle) return json({ error: 'Could not load daily puzzle.', today }, 500);
+        return json({ today, puzzle });
+      }
+
       if (url.pathname === '/api/scores' && request.method === 'GET') {
-        const level = resolvePuzzle(url.searchParams.get('puzzle'));
+        const level = await resolvePuzzleAsync(env.DB, url.searchParams.get('puzzle'));
         if (!level) return json({ error: 'Unknown puzzle' }, 400);
         const requester = url.searchParams.get('player');
         const playerId = validPlayerId(requester) ? requester : null;
@@ -211,7 +280,7 @@ export default {
 
       if (url.pathname === '/api/scores' && request.method === 'POST') {
         const body = await readJson(request);
-        const level = resolvePuzzle(body?.puzzleId);
+        const level = await resolvePuzzleAsync(env.DB, body?.puzzleId);
         if (!level) return json({ error: 'Unknown puzzle' }, 400);
         if (!validPlayerId(body?.playerId)) return json({ error: 'Invalid player ID' }, 400);
         const name = cleanName(body?.name);

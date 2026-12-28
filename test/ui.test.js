@@ -9,6 +9,7 @@ import worker from '../worker/index.js';
 function createTestD1() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(fs.readFileSync(new URL('../migrations/0001_scores.sql', import.meta.url), 'utf8'));
+  sqlite.exec(fs.readFileSync(new URL('../migrations/0002_daily_puzzles.sql', import.meta.url), 'utf8'));
   return {
     prepare(sql) {
       const stmt = sqlite.prepare(sql);
@@ -550,8 +551,9 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   );
   assert.match(doc.getElementById('watch').textContent, /Watch/, 'Watch stops cleanly when tape finishes');
 
-  // 4. Daily challenge provides Normal & Difficult tiers, tracks fewest parts & time, supports sharing, and isolates state from Campaign.
+  // 4. Daily challenge loads frozen puzzle from /api/daily, caches in localStorage, supports Normal & Difficult tiers, and isolates state from Campaign.
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(doc.getElementById('daily-meta').hidden, false);
   assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
   const normalDailyCells = cells().length;
@@ -565,8 +567,9 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.match(dailyInvite, /Relay Works Daily \(Normal\) · \d{4}-\d{2}-\d{2}/);
   assert.match(dailyInvite, /\?daily=\d{4}-\d{2}-\d{2}/);
 
-  // Switch to Difficult Daily tier: compact board, Difficult share URL, and independent board state!
+  // Switch to Difficult Daily tier: loads frozen Difficult daily via /api/daily, Difficult share URL, independent board state!
   doc.getElementById('daily-difficult').dispatchEvent(new MiniEvent('click', { button: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 40));
   const difficultDailyCells = cells().length;
   assert.ok(difficultDailyCells >= 49 && difficultDailyCells <= 99, `Difficult daily board is compact (${difficultDailyCells} cells)`);
   assert.equal(doc.getElementById('daily-difficult').classList.contains('active'), true);
@@ -576,7 +579,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.match(difficultInvite, /Relay Works Daily \(Difficult\) · \d{4}-\d{2}-\d{2}/);
   assert.match(difficultInvite, /\?daily=\d{4}-\d{2}-\d{2}&tier=difficult/);
 
-  // Switch back to Normal Daily and place a tile on a free (non-port) cell!
+  // Switch back to Normal Daily: opens instantaneously from localStorage daily cache (no wait needed)!
   doc.getElementById('daily-normal').dispatchEvent(new MiniEvent('click', { button: 0 }));
   assert.equal(cells().length, normalDailyCells);
   const freeDailyCell = cells().find(c => !c.classList.contains('inlet') && !c.classList.contains('outlet') && !c.classList.contains('wall'));

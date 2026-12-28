@@ -6,13 +6,13 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { campaign } from '../campaign.js';
 import { cellIndex, emptyBoard, portAt, verify, wallAt } from '../engine.js';
-import { dailyFor } from '../levels.js';
+import { dailyFor } from '../daily_generator.js';
 import worker, { cleanName, guestName, resolvePuzzle, validPlayerId } from '../worker/index.js';
 
 export function createTestD1() {
   const sqlite = new DatabaseSync(':memory:');
-  const migration = fs.readFileSync(new URL('../migrations/0001_scores.sql', import.meta.url), 'utf8');
-  sqlite.exec(migration);
+  sqlite.exec(fs.readFileSync(new URL('../migrations/0001_scores.sql', import.meta.url), 'utf8'));
+  sqlite.exec(fs.readFileSync(new URL('../migrations/0002_daily_puzzles.sql', import.meta.url), 'utf8'));
 
   return {
     prepare(sql) {
@@ -220,4 +220,60 @@ test('daily leaderboard ranks strictly by fewest parts first, then spent time se
   assert.equal(diffRes.status, 200);
   assert.equal(diffRes.body.totalPlayers, 1);
   assert.equal(diffRes.body.puzzleId, `daily-v3-difficult-${date}`);
+});
+
+test('/api/daily freezes daily puzzles in D1 and refuses future dates', async () => {
+  const db = createTestD1();
+  const date = '2026-06-15';
+
+  // Future dates are rejected with 400 and authoritative server today.
+  const future = await api(db, '/api/daily?date=2099-01-01&tier=normal');
+  assert.equal(future.status, 400);
+  assert.match(future.body.today, /^\d{4}-\d{2}-\d{2}$/);
+
+  // First fetch generates and freezes the daily snapshot in D1.
+  const first = await api(db, `/api/daily?date=${date}&tier=normal`);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.puzzle.id, `daily-v3-normal-${date}`);
+  assert.equal(typeof first.body.puzzle.expected, 'object');
+
+  // Even if we alter the stored D1 snapshot (simulating a future generator change),
+  // both /api/daily and /api/scores MUST serve & verify the frozen D1 record rather than regenerating!
+  const customSpec = {
+    id: `daily-v3-normal-${date}`,
+    date,
+    tier: 'normal',
+    title: 'Frozen custom puzzle',
+    description: 'Accept everything.',
+    hint: 'Go straight across.',
+    width: 5,
+    height: 3,
+    start: { x: 0, y: 1, direction: 0 },
+    exit: { x: 4, y: 1 },
+    walls: [],
+    tools: ['belt'],
+    extended: false,
+    binaryOutput: false,
+    samples: ['', 'B', 'R'],
+    cases: ['', 'B', 'R'],
+    expected: { '': true, B: true, R: true },
+  };
+  await db.prepare('UPDATE daily_puzzles SET spec_json = ? WHERE date = ? AND tier = ?')
+    .bind(JSON.stringify(customSpec), date, 'normal').run();
+
+  const second = await api(db, `/api/daily?date=${date}&tier=normal`);
+  assert.equal(second.status, 200);
+  assert.equal(second.body.puzzle.title, 'Frozen custom puzzle', 'Reads frozen snapshot from D1');
+
+  // Submitting a 3-belt solution for that frozen 5x3 snapshot passes server verification!
+  const board = Array(15).fill(null);
+  board[6] = { kind: 'belt', direction: 0 };
+  board[7] = { kind: 'belt', direction: 0 };
+  board[8] = { kind: 'belt', direction: 0 };
+  const submit = await api(db, '/api/scores', {
+    method: 'POST',
+    body: { puzzleId: customSpec.id, playerId: '9'.repeat(32), name: 'TimeTraveler', board, elapsedMs: 12_000 },
+  });
+  assert.equal(submit.status, 200);
+  assert.equal(submit.body.parts, 3);
 });

@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cellIndex, emptyBoard, formatBoard, readBoard, startRun, verify, wallAt } from '../engine.js';
-import { dailyFor, legacyDailyFor, utcDate, workshop } from '../levels.js';
+import { dailyFor } from '../daily_generator.js';
+import { legacyDailyFor, utcDate, workshop } from '../levels.js';
 
 function build(level, plan) {
   const tiles = { '>': ['belt', 0], v: ['belt', 1], '<': ['belt', 2], '^': ['belt', 3],

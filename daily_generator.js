@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Florian Loitsch.
 
+import { dailyTiers, validDailyDate } from './levels.js';
 import { solveLayout } from './planar_solver.js';
 
-export const dailyTiers = ['normal', 'difficult'];
+export { dailyTiers };
 
 const colorNames = { B: 'B (blue)', R: 'R (red)', G: 'G (green)', Y: 'Y (yellow)' };
 const shortPairs = ['BB', 'BR', 'RB', 'RR'];
@@ -1355,4 +1356,21 @@ export function generateDailyPuzzle(date, tier = 'normal', options = {}) {
     cases,
     solve: fallback.solve,
   };
+}
+
+const dailyCache = new Map();
+
+export function dailyFor(date, tier = 'normal', options = {}) {
+  if (validDailyDate(date, Boolean(options.allowFuture)) === null) return null;
+  if (!options.includeWitness) {
+    const key = tier + ':' + date;
+    if (dailyCache.has(key)) return dailyCache.get(key);
+    const puzzle = generateDailyPuzzle(date, tier, options);
+    if (puzzle) {
+      if (dailyCache.size >= 64) dailyCache.delete(dailyCache.keys().next().value);
+      dailyCache.set(key, puzzle);
+    }
+    return puzzle;
+  }
+  return generateDailyPuzzle(date, tier, options);
 }

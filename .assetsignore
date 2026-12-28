@@ -7,6 +7,8 @@ migrations/
 node_modules/
 test/
 worker/
+daily_generator.js
+planar_solver.js
 LICENSE
 README.md
 package.json

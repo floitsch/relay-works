@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cellIndex, verify, wallAt } from '../engine.js';
-import { combineDfa, createSeededRng, dfaToGraph, minimizeDfa, runDfa } from '../daily_generator.js';
-import { dailyFor, utcDate } from '../levels.js';
+import { combineDfa, createSeededRng, dailyFor, dfaToGraph, minimizeDfa, runDfa } from '../daily_generator.js';
+import { utcDate } from '../levels.js';
 import { solveLayout } from '../planar_solver.js';
 
 test('planar_solver routes a composed DFA cleanly around central obstacle walls', () => {

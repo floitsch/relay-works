@@ -1,8 +1,6 @@
 // Copyright (C) 2026 Florian Loitsch.
 
-import { dailyTiers, generateDailyPuzzle } from './daily_generator.js';
-
-export { dailyTiers };
+export const dailyTiers = ['normal', 'difficult'];
 
 const dayMilliseconds = 86_400_000;
 const epoch = Date.UTC(2026, 0, 1);
@@ -65,13 +63,50 @@ export function utcDate(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
 
-function validDailyDate(date, allowFuture = false) {
+export function validDailyDate(date, allowFuture = false) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const midnight = new Date(date + 'T00:00:00Z');
   const day = (midnight.getTime() - epoch) / dayMilliseconds;
   if (!Number.isInteger(day) || day < 0 || utcDate(midnight) !== date) return null;
   if (!allowFuture && date > utcDate()) return null;
   return day;
+}
+
+export function serializeDailyPuzzle(puzzle) {
+  const uniqueTapes = [...new Set([...puzzle.samples, ...puzzle.cases])];
+  const expected = Object.fromEntries(uniqueTapes.map(tape => [tape, puzzle.solve(tape)]));
+  return {
+    id: puzzle.id,
+    date: puzzle.date,
+    tier: puzzle.tier ?? 'normal',
+    title: puzzle.title,
+    description: puzzle.description,
+    hint: puzzle.hint,
+    width: puzzle.width,
+    height: puzzle.height,
+    start: puzzle.start,
+    exit: puzzle.exit,
+    walls: Array.isArray(puzzle.walls) ? puzzle.walls : [],
+    tools: puzzle.tools,
+    extended: Boolean(puzzle.extended),
+    binaryOutput: Boolean(puzzle.binaryOutput),
+    samples: puzzle.samples,
+    cases: puzzle.cases,
+    expected,
+  };
+}
+
+export function hydrateDailyPuzzle(spec) {
+  if (!spec || typeof spec !== 'object' || !spec.expected || typeof spec.expected !== 'object') return null;
+  if (typeof spec.id !== 'string' || typeof spec.date !== 'string') return null;
+  const expected = spec.expected;
+  return {
+    ...spec,
+    walls: Array.isArray(spec.walls) ? spec.walls : [],
+    solve(tape) {
+      return Object.hasOwn(expected, tape) ? expected[tape] : null;
+    },
+  };
 }
 
 export function legacyDailyFor(date, options = {}) {
@@ -105,21 +140,4 @@ export function legacyDailyFor(date, options = {}) {
       return null;
     },
   };
-}
-
-const dailyCache = new Map();
-
-export function dailyFor(date, tier = 'normal', options = {}) {
-  if (validDailyDate(date, Boolean(options.allowFuture)) === null) return null;
-  if (!options.includeWitness) {
-    const key = tier + ':' + date;
-    if (dailyCache.has(key)) return dailyCache.get(key);
-    const puzzle = generateDailyPuzzle(date, tier, options);
-    if (puzzle) {
-      if (dailyCache.size >= 64) dailyCache.delete(dailyCache.keys().next().value);
-      dailyCache.set(key, puzzle);
-    }
-    return puzzle;
-  }
-  return generateDailyPuzzle(date, tier, options);
 }
