@@ -102,6 +102,11 @@ test('daily generator produces verified, wall-free Normal and Difficult puzzles 
       assert.equal(puzzle.id, `daily-v3-${tier}-${date}`);
       assert.equal(puzzle.tier, tier);
       assert.equal(puzzle.walls.length, 0, `${date} ${tier} has no walls`);
+      assert.ok(puzzle.start.x === 0 || puzzle.start.y === 0, `${date} ${tier} start is on left or top edge`);
+      assert.ok(
+        puzzle.exit.x === puzzle.width - 1 || puzzle.exit.y === puzzle.height - 1,
+        `${date} ${tier} exit is on right or bottom edge`,
+      );
       assert.ok(puzzle.width <= 11 && puzzle.height <= 9, `${date} ${tier} board is compact (${puzzle.width}x${puzzle.height})`);
       totalCells += puzzle.width * puzzle.height;
       assert.ok(puzzle.witness, `${date} ${tier} has verified witness layout`);

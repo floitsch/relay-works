@@ -1237,11 +1237,11 @@ function pickPortLayout(rng, width, height) {
   const layouts = [
     { start: { x: 0, y: midY, direction: 0 }, exit: { x: width - 1, y: midY } }, // Left -> Right
     { start: { x: midX, y: 0, direction: 1 }, exit: { x: midX, y: height - 1 } }, // Top -> Bottom
-    { start: { x: width - 1, y: midY, direction: 2 }, exit: { x: 0, y: midY } }, // Right -> Left
     { start: { x: 0, y: offY, direction: 0 }, exit: { x: width - 1, y: height - 1 - offY } }, // Upper-left -> Lower-right
     { start: { x: 0, y: height - 1 - offY, direction: 0 }, exit: { x: width - 1, y: offY } }, // Lower-left -> Upper-right
     { start: { x: offX, y: 0, direction: 1 }, exit: { x: width - 1 - offX, y: height - 1 } }, // Top-left -> Bottom-right
-    { start: { x: 0, y: offY, direction: 0 }, exit: { x: 0, y: height - 1 - offY } }, // Left U-turn
+    { start: { x: 0, y: midY, direction: 0 }, exit: { x: midX, y: height - 1 } }, // Left -> Bottom
+    { start: { x: midX, y: 0, direction: 1 }, exit: { x: width - 1, y: midY } }, // Top -> Right
   ];
   return pick(rng, layouts);
 }
