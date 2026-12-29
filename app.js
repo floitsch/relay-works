@@ -3308,3 +3308,8 @@ for (const puzzle of contracts) {
 }
 openRoute(route());
 setInterval(renderTimer, 1000)?.unref?.();
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator &&
+    typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

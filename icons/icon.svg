@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#14191c"/>
+  <rect x="44" y="44" width="424" height="424" rx="88" fill="#1c2327" stroke="#343e43" stroke-width="10"/>
+  <!-- Lime Relay Works conveyor badge safely centered inside maskable safe zone -->
+  <rect x="112" y="96" width="288" height="248" rx="52" fill="#d3ef86"/>
+  <!-- Crisp vector relay turn arrow (↪) -->
+  <path d="M 196 164 L 196 220 Q 196 254 230 254 L 318 254" fill="none" stroke="#202b10" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 278 214 L 326 254 L 278 294" fill="none" stroke="#202b10" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Four BRGY color tape symbols -->
+  <rect x="128" y="374" width="52" height="42" rx="12" fill="#7fd4f5"/>
+  <rect x="196" y="374" width="52" height="42" rx="12" fill="#ff8a80"/>
+  <rect x="264" y="374" width="52" height="42" rx="12" fill="#9be890"/>
+  <rect x="332" y="374" width="52" height="42" rx="12" fill="#ffe074"/>
+</svg>
