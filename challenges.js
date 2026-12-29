@@ -99,6 +99,7 @@ export function challengeFor(difficulty, seed) {
 
   return {
     ...puzzle,
+    extended: true,
     id: 'challenge-v1-' + difficulty + '-' + seed,
     difficulty,
     seed,

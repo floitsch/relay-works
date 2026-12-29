@@ -100,8 +100,10 @@ export function hydrateDailyPuzzle(spec) {
   if (!spec || typeof spec !== 'object' || !spec.expected || typeof spec.expected !== 'object') return null;
   if (typeof spec.id !== 'string' || typeof spec.date !== 'string') return null;
   const expected = spec.expected;
+  const { tools: _ignoredTools, ...rest } = spec;
   return {
-    ...spec,
+    ...rest,
+    extended: true,
     walls: Array.isArray(spec.walls) ? spec.walls : [],
     solve(tape) {
       return Object.hasOwn(expected, tape) ? expected[tape] : null;

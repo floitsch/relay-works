@@ -551,10 +551,11 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   );
   assert.match(doc.getElementById('watch').textContent, /Watch/, 'Watch stops cleanly when tape finishes');
 
-  // 4. Daily challenge loads frozen puzzle from /api/daily, caches in localStorage, supports Normal & Difficult tiers, and isolates state from Campaign.
+  // 4. Daily challenge loads frozen puzzle from /api/daily, unlocks all 7 tools, caches in localStorage, supports Normal & Difficult tiers, and isolates state from Campaign.
   doc.getElementById('daily-tab').dispatchEvent(new MiniEvent('click', { button: 0 }));
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(doc.getElementById('daily-meta').hidden, false);
+  assert.equal(doc.getElementById('tools').children.length, 9, 'Daily unlocks all 7 parts + Eraser + Select');
   assert.equal(doc.getElementById('daily-best').hidden, true, 'Daily best hidden before first solve');
   const normalDailyCells = cells().length;
   assert.ok(normalDailyCells >= 35 && normalDailyCells <= 99, `Normal daily board is compact (${normalDailyCells} cells)`);
@@ -689,7 +690,7 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   doc.dispatchEvent(new MiniEvent('keyup', { key: 'Control' }));
   assert.ok(cells()[idx(7, 3, 11)].querySelector('.part.belt'), 'Ctrl+Click overwrote reader with belt');
 
-  // 5d. Click-and-aim for Writers & Readers: drag left aims West without creating duplicates!
+  // 5d. Click-and-aim for Writers & Readers: drag left aims West without creating duplicates, and dragging an existing Writer turns it in place!
   doc.getElementById('level-nav').children[7].dispatchEvent(new MiniEvent('click', { button: 0 })); // Level 8 RC Cars (7x7, has writers)
   assert.equal(doc.getElementById('mission-title').textContent, 'RC Cars!');
   doc.dispatchEvent(new MiniEvent('keydown', { key: '3' })); // Blue writer
@@ -699,6 +700,36 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells()[idx(3, 3, 7)].querySelector('.part.writeB').style.getPropertyValue('--rotation'), '180deg',
     'Click-and-drag aimed Blue writer West');
   assert.equal(cells()[idx(2, 3, 7)].querySelector('.part'), null, 'Aiming writer did NOT create duplicate writers');
+  // Click-drag on that EXISTING Blue writer aims it North (270deg) without moving it!
+  cells()[idx(3, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 481, button: 0, clientX: 120, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointermove', { pointerId: 481, clientX: 120, clientY: 95 })); // drag 25px North
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 481, clientX: 120, clientY: 95 }));
+  assert.equal(cells()[idx(3, 3, 7)].querySelector('.part.writeB').style.getPropertyValue('--rotation'), '270deg',
+    'Click-and-drag aimed existing Blue writer North');
+  // Plain click on that existing Blue writer still rotates 90deg clockwise (270 -> 0 -> back to 180 for later tests)!
+  cells()[idx(3, 3, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 482, button: 0, clientX: 120, clientY: 120 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 482, clientX: 120, clientY: 120 }));
+  assert.equal(cells()[idx(3, 3, 7)].querySelector('.part.writeB').style.getPropertyValue('--rotation'), '0deg',
+    'Plain tap on existing Blue writer rotates clockwise');
+  // Visual connection bridges & head-on belt clash indicators!
+  doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
+  doc.dispatchEvent(new MiniEvent('keydown', { key: 'd' })); // East
+  cells()[idx(1, 5, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 483, button: 0, clientX: 40, clientY: 200 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 483, clientX: 40, clientY: 200 }));
+  cells()[idx(2, 5, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 484, button: 0, clientX: 80, clientY: 200 }));
+  win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 484, clientX: 80, clientY: 200 }));
+  assert.ok(cells()[idx(1, 5, 7)].querySelector('.edge-stub.out.dir-0'), 'Connected East belt draws outgoing bridge');
+  assert.ok(cells()[idx(2, 5, 7)].querySelector('.edge-stub.in.dir-2'), 'Receiving belt draws matching incoming bridge');
+  assert.equal(cells()[idx(1, 5, 7)].classList.contains('has-clash'), false);
+  // Turn (2, 5) West (head-on into East-facing (1, 5)) -> both show red clash indicator!
+  for (let r = 0; r < 2; r++) {
+    cells()[idx(2, 5, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 485 + r, button: 0, clientX: 80, clientY: 200 }));
+    win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 485 + r, clientX: 80, clientY: 200 }));
+  }
+  assert.equal(cells()[idx(1, 5, 7)].classList.contains('has-clash'), true, 'Head-on belts flagged with has-clash');
+  assert.ok(cells()[idx(1, 5, 7)].querySelector('.edge-stub.clash.dir-0'), 'Head-on belt draws red clash indicator');
+  // Clean up test belts at (1, 5) and (2, 5) via undo.
+  for (let u = 0; u < 4; u++) doc.dispatchEvent(new MiniEvent('keydown', { key: 'z' }));
 
   // 5e. Dragging a boxed selection over existing tiles cleanly moves/overwrites without losing tiles!
   doc.dispatchEvent(new MiniEvent('keydown', { key: '1' })); // Belt
@@ -766,7 +797,13 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(doc.getElementById('reset-zoom').hidden, true, 'Reset zoom restores 1x');
   assert.equal(board.style.transform, '');
 
-  // Mobile dock Run button runs tests directly.
+  // Mobile dock Step, Watch/Pause, and Run buttons work directly from the sticky dock!
+  doc.getElementById('mobile-step').click();
+  assert.match(doc.getElementById('steps').textContent, /1 move/);
+  doc.getElementById('mobile-watch').click();
+  assert.equal(doc.getElementById('mobile-watch').textContent, 'Ⅱ');
+  doc.getElementById('mobile-watch').click();
+  assert.equal(doc.getElementById('mobile-watch').textContent, '▶');
   doc.getElementById('mobile-run').click();
   assert.match(doc.getElementById('result').textContent, /passed|failed/);
 

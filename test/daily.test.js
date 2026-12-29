@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellIndex, verify, wallAt } from '../engine.js';
+import { allowsTile, cellIndex, tiles, verify, wallAt } from '../engine.js';
 import { combineDfa, createSeededRng, dailyFor, dfaToGraph, minimizeDfa, runDfa } from '../daily_generator.js';
 import { utcDate } from '../levels.js';
 import { solveLayout } from '../planar_solver.js';
@@ -102,6 +102,9 @@ test('daily generator produces verified, wall-free Normal and Difficult puzzles 
       assert.equal(puzzle.id, `daily-v3-${tier}-${date}`);
       assert.equal(puzzle.tier, tier);
       assert.equal(puzzle.walls.length, 0, `${date} ${tier} has no walls`);
+      for (const kind of tiles) {
+        assert.equal(allowsTile(puzzle, kind), true, `${date} ${tier} unlocks all tools (${kind})`);
+      }
       assert.ok(puzzle.start.x === 0 || puzzle.start.y === 0, `${date} ${tier} start is on left or top edge`);
       assert.ok(
         puzzle.exit.x === puzzle.width - 1 || puzzle.exit.y === puzzle.height - 1,

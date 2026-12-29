@@ -106,4 +106,4 @@ export const contracts = [
     cases: timesTenTapes,
     solve: timesTen,
   },
-].map(contract => ({ ...contract, id: 'contract-' + contract.id }));
+].map(contract => ({ ...contract, extended: true, id: 'contract-' + contract.id }));

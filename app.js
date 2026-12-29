@@ -549,10 +549,115 @@ function buildBoard() {
     return cell;
   });
   boardElement.replaceChildren(...buttons, robot);
-  for (const index of board.keys()) renderCell(index);
+  for (const index of board.keys()) renderCell(index, false);
+  for (const index of board.keys()) renderConnectionsFor(index);
 }
 
-function renderCell(index) {
+function cellExits(x, y) {
+  if (x < 0 || y < 0 || x >= level.width || y >= level.height) return [];
+  const port = portAt(level, x, y);
+  if (port === level.start) return [{ dir: level.start.direction, sym: '', kind: 'inlet' }];
+  if (port === level.exit || wallAt(level, x, y)) return [];
+  const tile = board[cellIndex(level, x, y)];
+  if (!tile) return [];
+  if (readerSymbols[tile.kind]) {
+    return readerExits(tile.kind, tile.direction, tile.mirrored).map(({ symbol, exit }) => ({
+      dir: exit,
+      sym: symbol,
+      kind: 'reader',
+    }));
+  }
+  return [{ dir: tile.direction, sym: '', kind: tile.kind }];
+}
+
+function exitRelation(x, y, exit) {
+  const nx = x + deltas[exit.dir][0];
+  const ny = y + deltas[exit.dir][1];
+  if (nx < 0 || ny < 0 || nx >= level.width || ny >= level.height) return null;
+  if (wallAt(level, nx, ny)) return null;
+  const nPort = portAt(level, nx, ny);
+  if (nPort === level.exit) return 'connected';
+  if (nPort === level.start) {
+    return exit.kind === 'belt' || exit.kind.startsWith('write') ? 'clash' : null;
+  }
+  const nTile = board[cellIndex(level, nx, ny)];
+  if (!nTile) return null;
+  if (exit.kind === 'belt' && nTile.kind === 'belt' && nTile.direction === ((exit.dir + 2) & 3)) {
+    return 'clash';
+  }
+  return 'connected';
+}
+
+function removeChildNode(parent, node) {
+  if (node.remove) {
+    node.remove();
+  } else if (parent?.children) {
+    const i = parent.children.indexOf(node);
+    if (i >= 0) parent.children.splice(i, 1);
+  }
+}
+
+function renderConnectionsFor(index) {
+  const cell = buttons[index];
+  if (!cell) return;
+  for (const old of [...cell.querySelectorAll('.edge-stub')]) removeChildNode(cell, old);
+  cell.classList.remove('has-clash');
+
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  const port = portAt(level, x, y);
+  const tile = board[index];
+  // Empty cells & walls stay cleanly empty (no stubs).
+  if (!port && !tile) return;
+
+  let hasClash = false;
+  const outSides = new Set();
+  for (const exit of cellExits(x, y)) {
+    const rel = exitRelation(x, y, exit);
+    if (!rel) continue;
+    outSides.add(exit.dir);
+    const stub = document.createElement('span');
+    stub.className = 'edge-stub ' + (rel === 'clash' ? 'clash' : 'out') + ' dir-' + exit.dir +
+      (rel === 'connected' && exit.sym ? ' sym-' + exit.sym : '');
+    stub.setAttribute('aria-hidden', 'true');
+    cell.append(stub);
+    if (rel === 'clash') hasClash = true;
+  }
+
+  // Incoming connectors on placed tiles & outlet (never on the one-way inlet).
+  if (port !== level.start) {
+    for (let side = 0; side < 4; side++) {
+      if (outSides.has(side)) continue;
+      const nx = x + deltas[side][0];
+      const ny = y + deltas[side][1];
+      const incomingDir = (side + 2) & 3;
+      const incoming = cellExits(nx, ny).find(e => e.dir === incomingDir);
+      if (!incoming) continue;
+      if (exitRelation(nx, ny, incoming) === 'connected') {
+        const stub = document.createElement('span');
+        stub.className = 'edge-stub in dir-' + side + (incoming.sym ? ' sym-' + incoming.sym : '');
+        stub.setAttribute('aria-hidden', 'true');
+        cell.append(stub);
+      }
+    }
+  }
+  cell.classList.toggle('has-clash', hasClash);
+}
+
+function updateConnectionsAround(index) {
+  renderConnectionsFor(index);
+  const x = index % level.width;
+  const y = Math.floor(index / level.width);
+  for (const [dx, dy] of deltas) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx >= 0 && ny >= 0 && nx < level.width && ny < level.height) {
+      renderConnectionsFor(cellIndex(level, nx, ny));
+    }
+  }
+}
+
+function renderCell(index, updateNeighbors = true) {
   const cell = buttons[index];
   const x = index % level.width;
   const y = Math.floor(index / level.width);
@@ -591,6 +696,7 @@ function renderCell(index) {
     cell.setAttribute('aria-label', label + ', row ' + (y + 1) + ', column ' + (x + 1));
     if (tile) cell.append(mark(tile.kind, tile.direction, tile.mirrored));
   }
+  if (updateNeighbors) updateConnectionsAround(index);
 }
 
 function renderTools() {
@@ -919,6 +1025,9 @@ function renderWatchButton() {
   const kbd = document.createElement('kbd');
   kbd.textContent = 'Space';
   els.watch.replaceChildren(playback !== null ? 'Ⅱ Pause ' : '▶ Watch ', kbd);
+  els['mobile-watch'].textContent = playback !== null ? 'Ⅱ' : '▶';
+  els['mobile-watch'].classList.toggle('is-playing', playback !== null);
+  els['mobile-watch'].setAttribute('aria-label', playback !== null ? 'Pause playback' : 'Watch selected tape');
 }
 
 function renderControls() {
@@ -1210,12 +1319,19 @@ function runTests() {
   renderControls();
 }
 
-function toggleWatch() {
+function ensureBoardVisibleOnMobile() {
+  if ((window.innerWidth || 1200) <= 720) {
+    boardElement.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function toggleWatch(scrollBoard = false) {
   if (playback !== null) {
     stopPlayback();
     renderControls();
     return;
   }
+  if (scrollBoard) ensureBoardVisibleOnMobile();
   if (run.state.status !== 'running') {
     run = startRun(level, board, input);
     renderRun();
@@ -1237,8 +1353,9 @@ function toggleWatch() {
   renderControls();
 }
 
-function stepRun() {
+function stepRun(scrollBoard = false) {
   stopPlayback();
+  if (scrollBoard) ensureBoardVisibleOnMobile();
   if (run.state.status !== 'running') {
     run = startRun(level, board, input);
     renderRun();
@@ -2257,6 +2374,20 @@ boardElement.addEventListener('pointerdown', event => {
     return;
   }
 
+  if (existing && !forceOverwrite && tool.startsWith('write') && existing.kind === tool) {
+    aiming = {
+      id: event.pointerId,
+      index,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      deferredRotate: true,
+      group: { changed: false },
+    };
+    updateCursorBadge();
+    return;
+  }
+
   if (existing && !forceOverwrite) {
     tileDrag = {
       id: event.pointerId,
@@ -2341,7 +2472,8 @@ window.addEventListener('pointermove', event => {
   if (aiming?.id === event.pointerId) {
     const dx = event.clientX - aiming.startX;
     const dy = event.clientY - aiming.startY;
-    if (Math.hypot(dx, dy) >= 12) {
+    if (Math.hypot(dx, dy) >= 10) {
+      aiming.moved = true;
       const aimDir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
       const current = board[aiming.index];
       if (current && current.direction !== aimDir) {
@@ -2481,7 +2613,14 @@ window.addEventListener('pointerup', event => {
   }
 
   if (aiming?.id === event.pointerId) {
+    const finished = aiming;
     aiming = null;
+    if (finished.deferredRotate && !finished.moved) {
+      const current = board[finished.index];
+      if (current && current.kind === tool) {
+        applyPart(finished.index, { ...current, direction: (current.direction + 1) % directions.length });
+      }
+    }
     updatePreview();
     updateCursorBadge();
     return;
@@ -2823,9 +2962,11 @@ els['delete-selection'].addEventListener('click', deleteSelection);
 els['mirror-next'].addEventListener('click', () => mirrorAction(true));
 els.run.addEventListener('click', runTests);
 els['mobile-run'].addEventListener('click', runTests);
+els['mobile-watch'].addEventListener('click', () => toggleWatch(false));
+els['mobile-step'].addEventListener('click', () => stepRun(false));
 els['reset-zoom'].addEventListener('click', resetBoardZoom);
-els.watch.addEventListener('click', toggleWatch);
-els.step.addEventListener('click', stepRun);
+els.watch.addEventListener('click', () => toggleWatch(true));
+els.step.addEventListener('click', () => stepRun(true));
 els.speed.addEventListener('click', () => {
   speedIndex = (speedIndex + 1) % speeds.length;
   progress._speed = speedIndex;
