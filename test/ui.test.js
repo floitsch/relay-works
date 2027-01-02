@@ -765,10 +765,20 @@ test('UI supports tutorial guide, hovers, inlet hatch, drag-and-drop, belt pathi
   assert.equal(cells()[idx(2, 2, 7)].querySelector('.part.belt').style.getPropertyValue('--rotation'), '0deg');
 
   // Tap-and-hold (340ms+) opens #morph-menu; picking reader converts belt -> reader while preserving 0deg direction!
-  cells()[idx(2, 2, 7)].dispatchEvent(new MiniEvent('pointerdown', { pointerId: 71, pointerType: 'touch', button: 0, clientX: 120, clientY: 160 }));
+  const heldCell = cells()[idx(2, 2, 7)];
+  const touchStart = new MiniEvent('touchstart');
+  heldCell.dispatchEvent(new MiniEvent('pointerdown', { pointerId: 71, pointerType: 'touch', button: 0, clientX: 120, clientY: 160 }));
+  heldCell.dispatchEvent(touchStart);
+  assert.equal(touchStart.defaultPrevented, true, 'Board touch cancels native long-press selection');
   await new Promise(resolve => setTimeout(resolve, 380));
   assert.equal(doc.getElementById('morph-menu').hidden, false, 'Tap-and-hold opens tile morph menu');
   win.dispatchEvent(new MiniEvent('pointerup', { pointerId: 71, pointerType: 'touch', clientX: 120, clientY: 160 }));
+  for (const init of [{ pointerType: 'touch' }, { sourceCapabilities: { firesTouchEvents: true } }]) {
+    const touchMenu = new MiniEvent('contextmenu', init);
+    heldCell.dispatchEvent(touchMenu);
+    assert.equal(touchMenu.defaultPrevented, true, 'Touch context menu cancels the browser menu');
+    assert.ok(heldCell.querySelector('.part.belt'), 'Touch context menu leaves the held tile in place');
+  }
   const morphReader = doc.getElementById('morph-menu').children.find(el => el.dataset.morphKind === 'reader');
   assert.ok(morphReader, 'Morph menu includes B/R Reader option');
   morphReader.click();

@@ -2195,6 +2195,11 @@ function advanceBeltStroke(nx, ny) {
   }
 }
 
+boardElement.addEventListener('touchstart', event => {
+  // Cancel native long-press selection before it can interrupt the board gesture.
+  event.preventDefault();
+}, { passive: false });
+
 boardElement.addEventListener('pointerdown', event => {
   const index = eventCell(event);
   if (index === null) return;
@@ -2798,9 +2803,10 @@ boardElement.addEventListener('click', event => {
   }
 });
 boardElement.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return;
   const index = eventCell(event);
   if (index === null) return;
-  event.preventDefault();
   if (handledContextErase) return;
   if (stampActive) {
     stampActive = false;
